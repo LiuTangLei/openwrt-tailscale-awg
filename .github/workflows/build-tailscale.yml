@@ -8,6 +8,16 @@ on:
         required: true
         type: boolean
         default: false
+      recover_run_id:
+        description: Reuse a completed SDK matrix instead of rebuilding (requires qualified ASUS draft)
+        required: false
+        type: string
+        default: ''
+      recover_draft_id:
+        description: ID of the verified ASUS release draft for recovery
+        required: false
+        type: string
+        default: ''
       prerelease:
         description: Publish a preview without changing the production feed
         required: true
@@ -37,6 +47,7 @@ env:
 
 jobs:
   prepare:
+    if: ${{ !inputs.recover_run_id && !inputs.recover_draft_id }}
     name: Prepare UPX and Go
     runs-on: ubuntu-latest
     outputs:
@@ -802,3 +813,21 @@ jobs:
             }
             await github.rest.repos.updateRelease({...context.repo, release_id: release.id,
               draft: false, make_latest: release.prerelease ? 'false' : 'true'});
+
+  recover:
+    name: Publish verified SDK artifacts and qualified ASUS draft
+    if: ${{ inputs.publish && !inputs.prerelease && inputs.recover_run_id && inputs.recover_draft_id }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 64
+      - name: Recover a release without rebuilding or replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_RUN_ID: ${{ inputs.recover_run_id }}
+          DRAFT_ID: ${{ inputs.recover_draft_id }}
+        run: python3 .github/scripts/recover_router_release.py "$SDK_RUN_ID" "$DRAFT_ID"

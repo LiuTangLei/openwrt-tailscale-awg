@@ -1,10 +1,9 @@
 # Router release activation for Tailscale 1.106.4-r2
 
-Status: **prepared, not published.** The core tag `v1.106.4-r2` is a
-qualification candidate and is not assumed to exist. The package commit, core
-archive hash, ASUS manifest/manager pins and MikroTik installer digest are all
-intentionally unresolved (`PENDING`) until the tag is public and the builds
-have run. Do not dispatch a publish workflow before completing this file.
+Status: core `v1.106.4-r2` and MikroTik `mikrotik-v1.106.4-r2` are public.
+The router package source and ASUS pins are resolved. OpenWrt/ASUS
+`v1.106.4-r1` publication is gated on all SDK artifacts and the exact
+qualified ASUS payloads, not just a source version.
 
 ## Release identity
 
@@ -204,15 +203,21 @@ Expected: Latest is `v1.106.4-r1`; the MikroTik release has
 bootstrap, manager, two gzip payloads and two manifests; the feed branch's
 "Current release" is `v1.106.4-r1`.
 
-## Current blockers
+## Recovery after an ASUS reproducibility mismatch
 
-- The core tag `v1.106.4-r2` is not public, so `PKG_COMMIT`, `PKG_HASH`, the
-  transport versions and `mikrotik/build.py:REV` remain `PENDING`.
-- ASUS manifest content pins, manager digest, installer digests and the two
-  payloads cannot be finalized until the core commit is public and built with
-  Go 1.27.4.
-- The MikroTik installer SHA-512 cannot be generated until its ARMv7 client
-  and boot image are built from the public core tag.
-- This preparation runs no production router, ASUS/MikroTik hardware, OpenWrt
-  SDK matrix or publishing step. Physical RouterOS validation and the 32 MiB
-  memory budget remain unqualified for this revision.
+Do not refresh pins silently or rerun successful SDK builds. Build and
+qualify the pinned ASUS payloads separately, stage the exact checksummed
+ASUS assets in a draft targeting the recovery commit, and dispatch:
+
+```sh
+gh workflow run build-tailscale.yml --ref <qualified-ref> \
+  -f publish=true -f prerelease=false \
+  -f recover_run_id=<completed-sdk-run-id> -f recover_draft_id=<draft-id>
+```
+
+The recovery job rejects incomplete/failed SDK matrices, changed package or
+ASUS source, invalid module identity, missing repository indexes, mismatched
+ASUS pins, and incorrect uploaded digests. It publishes the complete
+release, deploys the same SDK artifacts to the feed, and fast-forwards main.
+It does not replace existing public assets. Physical-router and memory-budget
+qualification are separate from build and container regression tests.
