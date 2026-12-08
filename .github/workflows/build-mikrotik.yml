@@ -160,7 +160,10 @@ jobs:
             for (const name of names) {
               expected.set(name, fs.readFileSync(path.join('mikrotik', 'out', name)));
             }
-            const {data: release} = await github.rest.repos.getReleaseByTag({...context.repo, tag: process.env.TAG});
+            const releases = await github.paginate(github.rest.repos.listReleases, {...context.repo, per_page: 100});
+            const matches = releases.filter(r => r.tag_name === process.env.TAG);
+            if (matches.length !== 1) throw new Error('Expected exactly one release for the tag');
+            const release = matches[0];
             if (!release.draft) throw new Error('Expected an unpublished draft');
             const assets = await github.paginate(github.rest.repos.listReleaseAssets, {...context.repo, release_id: release.id, per_page: 100});
             if (assets.length !== expected.size) throw new Error('Release asset count mismatch');
