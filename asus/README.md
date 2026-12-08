@@ -2,8 +2,8 @@
 
 This is a separate static build of the same AWG/QUIC fork core as OpenWrt.
 It does not install an OpenWrt package, change firmware, resize JFFS, or
-replace Entware's Tailscale package. Core: **v1.104.7**, QUIC
-**v0.65.0-quic.4**, BBRv3/pacing retained. Peer Relay and Taildrop remain.
+replace Entware's Tailscale package. Core: **v1.106.4-r2**, QUIC
+**v0.66.0-quic.1**, BBRv3/pacing retained. Peer Relay and Taildrop remain.
 Only self-update/appliance management are excluded; updates use this manager.
 Payload and hook checksums use `sha256sum`, or the firmware's OpenSSL SHA-256
 implementation when that BusyBox applet is absent (as on ET8 Gnuton).
@@ -83,11 +83,11 @@ The menu downloads `install-asus.sh` directly from GitHub before running it as r
 Download `tailscale-asus` from the **same release** as the chosen manifest.
 Each manager verifies the pinned release manifest before downloading the
 payload and checks the payload against that manifest. To select a specific version
-explicitly (replace TAG; from `v1.104.7-r1`, add `--mirror https://<mirror>`
+explicitly (replace TAG; from `v1.106.4-r1`, add `--mirror https://<mirror>`
 if GitHub is slow):
 
 ```sh
-TAG=v1.104.7-r1
+TAG=v1.106.4-r1
 curl -fsSL "https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/download/$TAG/tailscale-asus" -o /tmp/tailscale-asus
 /bin/sh /tmp/tailscale-asus install --release "$TAG" --platform auto
 /jffs/addons/tailscale-awg/tailscale-asus status
@@ -146,30 +146,36 @@ identity. Firmware updates may remove a stock fwtool hook; check that startup
 support remains after a firmware upgrade. Application reboot/traffic acceptance
 is recorded separately from compilation and hook tests.
 
-Run the `v1.104.7-r1` installer to upgrade an existing `v1.104.7` installation.
+Run the `v1.106.4-r1` installer to upgrade an existing installation.
 It installs into a new slot, retains the node identity and keeps the previous
 version available for rollback.
 
-Tested on stock ET12 and ET8 Gnuton Merlin, including AWG/QUIC data transfer
-and service recovery. IPv6 follows the firmware's existing setting. Other
-models meeting the requirements above are welcome; report problems in Issues.
+The v1.104.7 build was tested on stock ET12 and ET8 Gnuton Merlin, including
+AWG/QUIC data transfer and service recovery. The v1.106.4-r2 payload has local
+build, checksum and offline container coverage; physical router validation for
+this revision is still pending. IPv6 follows the firmware's existing setting.
+Other models meeting the requirements above are welcome; report problems in Issues.
 
 ## Build
 
 ```sh
-python3 asus/build.py --payload /path/to/tailscale-asus-v1.104.7-arm64.gz \
-  --release v1.104.7-r1 --arch arm64 --output asus/out --go /path/to/go1.27.4
-# Repeat with the published ARMv7 gzip and --arch armv7.
+# Activation only: build both architectures and rewrite the reviewed pins.
+python3 asus/release.py --source /path/to/clean-core --release v1.106.4-r1 \
+  --output asus/out --go /path/to/go1.27.4 --refresh-pins
+# CI / a committed release rebuilds and verifies the same pins without --refresh-pins.
 ```
 
 Package revisions reuse the published core gzip byte for byte. For a new core,
 `--source` builds from the qualified clean commit with CGO disabled. The builder
-checks the binary's dependency identities and commit in both cases. The ASUS
-workflow prepares artifacts for manual release.
+checks the binary's dependency identities and commit in both cases. The
+`build-tailscale` workflow builds ASUS assets in the same release as the
+OpenWrt packages; `build-asus.yml` is an artifact-only rehearsal.
 
 Release tags are `v<core>` or a package rebuild `v<core>-rN` (the version
 checker strips `-rN`, so a rebuild never retriggers the core build). Before a
-release, `tailscale-asus` must pin both `MANIFEST_*_CONTENT_SHA256` values,
-`install.sh` must pin `RELEASE`, `MANAGER_SHA256` and both `MANIFEST_*_SHA256`;
-`build.py` stops with the exact value to pin when any of them differ. Publish
-the complete asset set under a new tag: an existing slot is never overwritten.
+release, `tailscale-asus` must pin both `MANIFEST_*_CONTENT_SHA256` values and
+the expected core identity, while `install.sh` must pin `RELEASE`,
+`MANAGER_SHA256` and both `MANIFEST_*_SHA256`; `release.py` stops when the
+committed pins differ. Publish the complete asset set under a new tag: an
+existing slot is never overwritten. See [RELEASE.md](../RELEASE.md) for the
+exact activation order.

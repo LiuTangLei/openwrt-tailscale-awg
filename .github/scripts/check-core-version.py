@@ -41,9 +41,21 @@ def select_update(fork, packaged_source, method, ghcr="", *, published_package=N
 def main():
     root = Path(__file__).resolve().parents[2]
     makefile = (root / "package/tailscale/Makefile").read_text()
-    package = read_package(makefile)
+    package = read_package(makefile, allow_pending=True)
     source = package["source_tag"]
     fork, method = os.environ["FORK_VERSION"], os.environ["CHECK_METHOD"]
+    if package["pending"]:
+        # The mapping is prepared, but the qualification tag is not public.
+        # Never dispatch a build that would have to invent a commit or hash.
+        print(f"Fork: {fork}; packaged source: {source}; status: activation-pending")
+        print("::notice::Core source is prepared but its commit/hash are pending. "
+              "Resolve them after the qualified tag is public; existing releases are unchanged.")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write("should_build=false\n")
+            output.write(f"selected_version={fork}\n")
+            output.write(f"check_method={method}\n")
+            output.write("platform_status=activation-pending\n")
+        return
     build, status = select_update(fork, source, method, os.environ.get("GHCR_VERSION", ""),
                                   published_package=os.environ.get("ROUTER_RELEASE"),
                                   package_tag=package["release_tag"])

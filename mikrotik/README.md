@@ -3,10 +3,10 @@
 Run an AWG client on the router and use an existing Tailscale exit node.
 The wizard can also advertise your LAN and give selected Tailscale devices
 access to WebFig. Each LAN and management option is opt-in. This package
-targets **32-bit ARMv7** and pins **Tailscale AWG v1.106.4-r1** at
-[`39c34a3cb9f7de0b5447f4347706b986366c2c61`](https://github.com/LiuTangLei/tailscale/tree/39c34a3cb9f7de0b5447f4347706b986366c2c61).
+targets **32-bit ARMv7** and pins **Tailscale AWG v1.106.4-r2** at
+[`v1.106.4-r2`](https://github.com/LiuTangLei/tailscale/tree/v1.106.4-r2).
 The contributor tested the earlier v1.104.7 build on **hAP ac²**, RouterOS
-**7.23.8**, with the matching `container` package. This v1.106.4-r1 package has
+**7.23.8**, with the matching `container` package. This v1.106.4-r2 package has
 local build and isolated container checks; physical RouterOS validation has
 not yet been repeated for this version. The configured 32 MiB runtime memory
 budget is not yet qualified on physical hardware with this build.
@@ -21,12 +21,16 @@ RouterOS may require physical confirmation and a reboot. The installer
 never formats disks, enables device mode or reboots the router.
 
 Copy the whole line. It pins the SHA-512 of the installer from the
-[RouterOS release](https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/tag/mikrotik-v1.106.4-r1)
+[RouterOS release](https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/tag/mikrotik-v1.106.4-r2)
 in this repository. The wizard verifies both payloads before setup.
 You can also [build locally](MANUAL.md#local-build).
 
+> The `v1.106.4-r2` digest below is generated from the built `install.rsc`.
+> The publish workflow refuses to create the release while this placeholder
+> remains, so update it from the workflow summary before publishing.
+
 ```routeros
-{ :if ([:len [/system/package/find where name="container" and disabled=no]]=0) do={:error "Install the matching container package first"}; :local s ([/tool/fetch url="https://raw.githubusercontent.com/LiuTangLei/openwrt-tailscale-awg/refs/tags/mikrotik-v1.106.4-r1-files/install.rsc" check-certificate=yes output=user as-value]->"data"); :if ([:convert $s transform=sha512 to=hex]!="54c48be10257da99cc8af9f69823062978172f9075d2fd143cd512f796ef9a01d90bee49d4004d145197df2a085ba585fc51d3bf7d6a7a3cebe98a593d9fb4e3") do={:error "Installer checksum mismatch"}; [:parse $s] }
+{ :if ([:len [/system/package/find where name="container" and disabled=no]]=0) do={:error "Install the matching container package first"}; :local s ([/tool/fetch url="https://raw.githubusercontent.com/LiuTangLei/openwrt-tailscale-awg/refs/tags/mikrotik-v1.106.4-r2-files/install.rsc" check-certificate=yes output=user as-value]->"data"); :if ([:convert $s transform=sha512 to=hex]!="PENDING_MIKROTIK_SHA512") do={:error "Installer checksum mismatch"}; [:parse $s] }
 ```
 
 1. Check the detected USB slot, bridge, subnet and WAN members. Enter the
@@ -74,7 +78,7 @@ You can also [build locally](MANUAL.md#local-build).
 The contributor's v1.104.7 hAP ac² tests restored the identity, subnet route
 and exit traffic after reboot. With a USB hub and LTE modem, a live TCP
 session continued through the exit when Ethernet was unplugged. These
-hardware results have not been rerun with v1.106.4-r1. Reconnection times vary.
+hardware results have not been rerun with v1.106.4-r2. Reconnection times vary.
 
 RouterOS must already have a working primary and backup route, for example
 DHCP distances 1 and 2. A hub can change `lte1` to `lte2`. Check the actual
@@ -130,9 +134,9 @@ state directory to clear an installer error.
 
 ## Version updates
 
-The command above pins **v1.106.4-r1** and the wizard in
-`mikrotik-v1.106.4-r1-files` in this repository. Older community commands remain pinned to their
-original v1.104.7 payloads and do not receive these source fixes automatically.
+The command above pins **v1.106.4-r2** and the wizard in
+`mikrotik-v1.106.4-r2-files` in this repository. Older community commands remain pinned to their
+original v1.104.7 or v1.106.4-r1 payloads and do not receive these source fixes automatically.
 Every updated wizard needs a new distribution tag and matching checksums.
 
 There is currently no automatic in-place upgrade for an installed RouterOS
@@ -160,7 +164,7 @@ The source template includes the standalone RouterOS
 scripts at packaging time. Only the generated installer is executable.
 The boot image is assembled from [Alpine Linux](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable/main)
 packages listed in the [Dockerfile](Dockerfile). The client is built from
-[the pinned fork](https://github.com/LiuTangLei/tailscale/tree/39c34a3cb9f7de0b5447f4347706b986366c2c61)
+[the pinned fork](https://github.com/LiuTangLei/tailscale/tree/v1.106.4-r2)
 with Go 1.27.4, `GOARM=7`, the feature list in `build.py`, and published
 WireGuard v0.0.37, QUIC v0.66.0-quic.1 and uTLS v1.8.3-quic.1 dependencies.
 Run the shell tests in an offline disposable container from this directory.
@@ -169,9 +173,9 @@ Run the shell tests in an offline disposable container from this directory.
 docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,exec -v "$PWD:/src:ro" alpine:3.24 /bin/sh /src/test.sh
 ```
 
-### Validation scope for v1.106.4-r1
+### Validation scope for v1.106.4-r2
 
-Local checks cover the ARMv7 client and CLI versions, paired payload checksums,
+The release workflow runs local checks covering the ARMv7 client and CLI versions, paired payload checksums,
 rejection of a mismatched client, offline helper scenarios, and direct kernel
 TUN startup to `NeedsLogin` followed by a clean shutdown. The complete `/init`
 forwarding path could not pass in the local ARMv7 emulation environment:

@@ -400,7 +400,44 @@ jobs:
           path: ${{ env.ARTIFACT_DIR }}/${{ matrix.platform }}/
           if-no-files-found: error
           retention-days: 30
-  
+
+  # ASUS bootstrap and payloads for the same immutable release tag.
+
+  asus:
+    name: Build ASUS bootstrap and payloads
+    if: ${{ !(inputs.prerelease || false) }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.REPO }}
+          ref: ${{ needs.prepare.outputs.source_commit }}
+          path: core
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.4
+          cache: true
+          cache-dependency-path: core/go.sum
+      - name: Build the qualified ASUS payloads and verify committed pins
+        env:
+          RELEASE: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          python3 asus/release.py --source core --release "$RELEASE" \
+            --output "${{ env.ARTIFACT_DIR }}/asus" --go go --jobs 4
+          python3 .github/scripts/verify_asus_release.py \
+            "${{ env.ARTIFACT_DIR }}/asus" "$RELEASE" \
+            --makefile package/tailscale/Makefile
+      - uses: actions/upload-artifact@v7
+        with:
+          name: asus
+          path: ${{ env.ARTIFACT_DIR }}/asus/
+          if-no-files-found: error
+          retention-days: 30
+
   # Deploy To Feed Barch
 
   deploy:
@@ -461,6 +498,8 @@ jobs:
           touch .nojekyll
           
           cp -r ../${{ env.ARTIFACT_DIR }}/* ./
+          # ASUS bootstrap/payloads belong to the GitHub release, not the package feed.
+          rm -rf asus
 
           # Generate HTML sections for each architecture and insert into index.html
           generate_arch_sections() {
@@ -544,8 +583,8 @@ jobs:
 
   release:
     name: Create Release
-    if: ${{ inputs.publish || github.event.client_payload.publish == true }}
-    needs: [prepare, build]
+    if: ${{ always() && (inputs.publish || github.event.client_payload.publish == true) && needs.prepare.result == 'success' && needs.build.result == 'success' && (needs.asus.result == 'success' || needs.asus.result == 'skipped') }}
+    needs: [prepare, build, asus]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -609,6 +648,7 @@ jobs:
           for arch_dir in "${{ env.ARTIFACT_DIR }}"/*/; do
             [ -d "$arch_dir" ] || continue
             arch=$(basename "$arch_dir")
+            [ "$arch" = asus ] && continue
 
             ipk_file="tailscale_${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}_${arch}.ipk"
             apk_file="tailscale_${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}_${arch}.apk"
@@ -637,8 +677,15 @@ jobs:
 
           - **IPK:** OpenWrt 24.10 or earlier.
           - **APK:** OpenWrt 25.12 or later.
-          - Select the package matching your device architecture.
+          - **ASUS:** \`install-asus.sh\` and both ARM64/ARMv7 payloads in this same release.
+          - Select the package or installer matching your device architecture.
           - Build date: ${{ env.BUILD_DATE }}. [Upstream changelog](https://tailscale.com/changelog).
+
+          ASUS stock/Merlin one-command install (same release tag, no carry-forward):
+
+          \`\`\`sh
+          curl -fsSL https://github.com/${{ env.REPO_SMALL_OWNER }}/${{ env.REPO_SMALL_NAME }}/releases/download/${{ env.RELEASE_TAG }}/install-asus.sh -o /tmp/install-asus.sh && /bin/sh /tmp/install-asus.sh
+          \`\`\`
 
           Check your architecture:
 
@@ -680,19 +727,30 @@ jobs:
               core.setOutput('exists', 'false');
             }
 
-      - name: Carry forward the ASUS installer for the latest link
-        id: asus_installer
-        if: steps.existing_release.outputs.exists == 'false'
+      - name: Checkout repository for release verification
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: repo
+
+      - name: Select this release's immutable assets
+        id: release_assets
         run: |
-          set -eu
-          path="$RUNNER_TEMP/install-asus.sh"
-          # The bootstrap embeds the tag and digests of its own ASUS release.
-          # Carry only this asset; the immutable payloads remain at that tag.
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --retry 2 --max-time 60 "https://github.com/$REPO_SMALL/releases/latest/download/install-asus.sh" -o "$path"
-          test "$(head -n 1 "$path")" = '#!/bin/sh'
-          /bin/sh -n "$path"
-          echo "path=$path" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          files="$RUNNER_TEMP/release-files.txt"
+          : > "$files"
+          printf '%s\n' "$ARTIFACT_DIR"/*/*.ipk "$ARTIFACT_DIR"/*/*.apk >> "$files"
+          if [ "${{ inputs.prerelease || false }}" != "true" ]; then
+            find "$ARTIFACT_DIR/asus" -maxdepth 1 -type f \
+              ! -name 'build-info-*' -print | sort >> "$files"
+          fi
+          { echo "files<<EOF"; cat "$files"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Verify the ASUS bootstrap belongs to this release
+        if: ${{ !(inputs.prerelease || false) }}
+        run: |
+          python3 repo/.github/scripts/verify_asus_release.py \
+            "$ARTIFACT_DIR/asus" "$RELEASE_TAG" --makefile repo/package/tailscale/Makefile
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
@@ -706,10 +764,7 @@ jobs:
           fail_on_unmatched_files: true
           name: "${{ env.RELEASE_TAG }}"
           body: ${{ steps.generate_release_markdown.outputs.release_body }}
-          files: |
-            ${{ env.ARTIFACT_DIR }}/**/*.ipk
-            ${{ env.ARTIFACT_DIR }}/**/*.apk
-            ${{ steps.asus_installer.outputs.path }}
+          files: ${{ steps.release_assets.outputs.files }}
       - name: Verify uploaded assets before making the release public
         uses: actions/github-script@v8
         with:
@@ -722,13 +777,16 @@ jobs:
               const base = path.join(process.env.ARTIFACT_DIR, dir);
               if (!fs.statSync(base).isDirectory()) continue;
               for (const name of fs.readdirSync(base)) {
-                if (!/\.(ipk|apk)$/.test(name)) continue;
+                if (dir === 'asus') {
+                  if (name.startsWith('build-info-')) continue;
+                  if (!fs.statSync(path.join(base, name)).isFile()) continue;
+                } else if (!/\.(ipk|apk)$/.test(name)) {
+                  continue;
+                }
                 if (expected.has(name)) throw new Error(`Duplicate asset ${name}`);
                 expected.set(name, fs.readFileSync(path.join(base, name)));
               }
             }
-            const bootstrap = path.join(process.env.RUNNER_TEMP, 'install-asus.sh');
-            expected.set('install-asus.sh', fs.readFileSync(bootstrap));
             const {data: release} = await github.rest.repos.getReleaseByTag({...context.repo, tag: process.env.RELEASE_TAG});
             if (!release.draft) throw new Error('Expected an unpublished draft');
             const assets = await github.paginate(github.rest.repos.listReleaseAssets, {...context.repo, release_id: release.id, per_page: 100});

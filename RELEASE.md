@@ -1,0 +1,218 @@
+# Router release activation for Tailscale 1.106.4-r2
+
+Status: **prepared, not published.** The core tag `v1.106.4-r2` is a
+qualification candidate and is not assumed to exist. The package commit, core
+archive hash, ASUS manifest/manager pins and MikroTik installer digest are all
+intentionally unresolved (`PENDING`) until the tag is public and the builds
+have run. Do not dispatch a publish workflow before completing this file.
+
+## Release identity
+
+| Item | Value |
+| --- | --- |
+| Qualified core tag | `v1.106.4-r2` |
+| `PKG_VERSION` | `1.106.4` |
+| `PKG_RELEASE` | `1` |
+| OpenWrt/ASUS release tag (Latest) | `v1.106.4-r1` |
+| MikroTik release tag (non-Latest) | `mikrotik-v1.106.4-r2` |
+| MikroTik download tag | `mikrotik-v1.106.4-r2-files` |
+
+`PKG_RELEASE=1` is intentional. No `v1.106.4` router package release or tag
+exists, and `1.106.4-r1` is newer than the last published package
+`v1.104.7-r1`. The OpenWrt package version is independent of the core `-r2`
+source revision. If a `v1.106.4-r1` router release appears before activation,
+bump `PKG_RELEASE` to `2` and use `v1.106.4-r2` for the router tag instead of
+reusing the existing immutable assets.
+
+## Preconditions
+
+```sh
+CORE_TAG=v1.106.4-r2
+ROUTER_TAG=v1.106.4-r1
+MIKROTIK_TAG=mikrotik-v1.106.4-r2
+
+# The qualified core tag must be public, annotated or lightweight, and stable.
+git ls-remote --tags https://github.com/LiuTangLei/tailscale.git \
+  "refs/tags/$CORE_TAG" "refs/tags/$CORE_TAG^{}"
+
+# No router release or tag may already own either tag.
+git ls-remote --tags origin "refs/tags/$ROUTER_TAG" \
+  "refs/tags/$MIKROTIK_TAG" "refs/tags/$MIKROTIK_TAG-files"
+```
+
+The second command must print nothing. If any tag exists, stop: immutable
+assets are never replaced.
+
+## 1. Resolve the public core into the package pins
+
+This reads the tag's peeled commit, downloads the exact codeload archive,
+hashes it, reads `go.mod` from that archive, and rewrites the package Makefile,
+the MikroTik source pin and `version`. It does not publish or push.
+
+```sh
+python3 .github/scripts/resolve_core_source.py --tag "$CORE_TAG" --write
+python3 .github/scripts/resolve_core_source.py --tag "$CORE_TAG"   # verify
+```
+
+Expected changes:
+
+- `package/tailscale/Makefile`: `PKG_COMMIT`, `PKG_HASH`,
+  `PKG_WIREGUARD_VERSION`, `PKG_QUIC_VERSION`, `PKG_UTLS_VERSION`.
+- `mikrotik/build.py`: `VERSION="1.106.4-r2"`, `REV=<commit>`.
+- `version`: `UPSTREAM_COMMIT` and `VERSION: v1.106.4-r2`.
+
+The version check and build prepare step fail closed while any pin is
+`PENDING`; the scheduled check reports `activation-pending` without building.
+
+## 2. Build and pin the ASUS bootstrap for the same release
+
+Use a clean checkout at the qualified commit and Go 1.27.4. `release.py` builds
+both architectures, computes both manifest content hashes, rewrites the manager
+and installer pins once, and writes the asset set. It refuses to finish unless
+both payloads match `CGO_ENABLED=0`, the target architecture, Go 1.27.4, the
+transport versions and the embedded commit.
+
+```sh
+rm -rf /tmp/tailscale-core-r2
+git clone --depth=1 --branch "$CORE_TAG" \
+  https://github.com/LiuTangLei/tailscale.git /tmp/tailscale-core-r2
+test -z "$(git -C /tmp/tailscale-core-r2 status --porcelain)"
+
+python3 asus/release.py --source /tmp/tailscale-core-r2 \
+  --release "$ROUTER_TAG" --output asus/out \
+  --go /path/to/go1.27.4 --jobs 4 --refresh-pins
+
+python3 .github/scripts/verify_asus_release.py asus/out "$ROUTER_TAG" \
+  --makefile package/tailscale/Makefile
+```
+
+`asus/out` is ignored by git. The reviewed pins in `asus/tailscale-asus` and
+`asus/install.sh` are committed; CI rebuilds the same payloads without
+`--refresh-pins` and fails if they differ. Never copy an ASUS installer or
+payload forward from an older Latest release.
+
+## 3. Build the MikroTik wizard and update its documented command
+
+The release workflow builds and tests the portable payload. Run it once with
+publishing disabled, then copy the generated one-line command from the job
+summary (or run the same commands locally with Go 1.27.4 and Docker Buildx):
+
+```sh
+gh workflow run build-mikrotik.yml --ref <activation-ref> -f publish=false
+
+# Local equivalent:
+cd mikrotik
+python3 build.py
+python3 release.py LiuTangLei/openwrt-tailscale-awg "$MIKROTIK_TAG"
+cd ..
+```
+
+Replace the `PENDING_MIKROTIK_SHA512` marker in `mikrotik/README.md` with the
+printed SHA-512. The URL already points at
+`refs/tags/mikrotik-v1.106.4-r2-files/install.rsc`. Then require the documented
+command to match the built wizard:
+
+```sh
+python3 .github/scripts/verify_mikrotik_command.py \
+  mikrotik/README.md "$MIKROTIK_TAG" mikrotik/out/install.rsc
+```
+
+The publish job runs the same check and refuses to create any tag or release
+while the documented digest is stale or pending.
+
+## 4. Offline validation before publishing
+
+```sh
+python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
+for f in asus/install.sh asus/tailscale-asus mikrotik/*.sh; do sh -n "$f"; done
+
+python3 - <<'PY'
+import glob, yaml
+for path in glob.glob('.github/workflows/*.yml'):
+    yaml.safe_load(open(path))
+print('workflow YAML ok')
+PY
+
+docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,exec \
+  -v "$PWD/mikrotik:/src:ro" alpine:3.24 /bin/sh /src/test.sh
+```
+
+ASUS container coverage needs the built payload and its fixture:
+
+```sh
+docker build -t tailscale-asus-test -f asus/tests/Dockerfile .
+docker run --rm --network none --cap-add NET_ADMIN --device /dev/net/tun \
+  --tmpfs /jffs:rw,exec,size=40m --tmpfs /tmp:rw,exec,size=512m \
+  -e TS_ASUS_TEST_CONTAINER=1 -v "$PWD:/repo:ro" \
+  tailscale-asus-test python3 asus/tests/test_manager.py
+```
+
+The OpenWrt SDK matrix runs in `build-tailscale.yml`; it is not a local
+prerequisite.
+
+## 5. Commit the activation
+
+```sh
+git add package/tailscale/Makefile version mikrotik/build.py \
+  asus/tailscale-asus asus/install.sh mikrotik/README.md
+git commit -m "Release router packages for Tailscale 1.106.4-r2"
+```
+
+Do not commit `asus/out`, `mikrotik/out`, credentials or any router state.
+
+## 6. Publish OpenWrt, feed and ASUS as one Latest release
+
+Dispatch after the activation commit is on the target branch. The workflow
+refuses an existing tag/release, builds every SDK target, builds ASUS from the
+same core commit, creates one draft release containing packages and ASUS
+assets, verifies every uploaded digest, publishes it as Latest, then deploys
+the package feed. It never carries an old ASUS installer forward.
+
+```sh
+gh workflow run build-tailscale.yml --ref <activation-ref> \
+  -f publish=true -f prerelease=false
+gh run list --workflow build-tailscale.yml --limit 1
+```
+
+If the build fails before publication, fix and rerun. If the tag or release
+was already created, do not force it: bump `PKG_RELEASE`, rerun the activation
+steps, and publish a new tag.
+
+## 7. Publish MikroTik as a separate non-Latest release
+
+```sh
+gh workflow run build-mikrotik.yml --ref <activation-ref> -f publish=true
+gh run list --workflow build-mikrotik.yml --limit 1
+```
+
+The job rebuilds and tests the payload, verifies the documented command, pushes
+only `mikrotik-v1.106.4-r2` and `mikrotik-v1.106.4-r2-files`, creates a draft,
+verifies all six asset digests, and publishes with `make_latest=false`.
+Existing r1 tags and assets remain untouched.
+
+## 8. Verify the publication boundary
+
+```sh
+gh api repos/LiuTangLei/openwrt-tailscale-awg/releases/latest --jq '.tag_name'
+gh release view v1.106.4-r1 --json isLatest,isDraft,isPrerelease,assets
+gh release view mikrotik-v1.106.4-r2 --json isLatest,isDraft,isPrerelease,assets
+```
+
+Expected: Latest is `v1.106.4-r1`; the MikroTik release has
+`isLatest=false`; `v1.106.4-r1` contains both IPK/APK packages and the ASUS
+bootstrap, manager, two gzip payloads and two manifests; the feed branch's
+"Current release" is `v1.106.4-r1`.
+
+## Current blockers
+
+- The core tag `v1.106.4-r2` is not public, so `PKG_COMMIT`, `PKG_HASH`, the
+  transport versions and `mikrotik/build.py:REV` remain `PENDING`.
+- ASUS manifest content pins, manager digest, installer digests and the two
+  payloads cannot be finalized until the core commit is public and built with
+  Go 1.27.4.
+- The MikroTik installer SHA-512 cannot be generated until its ARMv7 client
+  and boot image are built from the public core tag.
+- This preparation runs no production router, ASUS/MikroTik hardware, OpenWrt
+  SDK matrix or publishing step. Physical RouterOS validation and the 32 MiB
+  memory budget remain unqualified for this revision.

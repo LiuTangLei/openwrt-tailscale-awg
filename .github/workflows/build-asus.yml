@@ -1,28 +1,29 @@
 name: Build ASUS release artifacts
+
 on:
   workflow_dispatch:
     inputs:
       release:
-        description: Router package release tag; the qualified core is pinned in asus/build.py
+        description: Router package release tag; the qualified core is pinned in package/tailscale/Makefile
         required: true
-        default: v1.104.7-r1
+        default: v1.106.4-r1
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        arch: [arm64, armv7]
     steps:
       - uses: actions/checkout@v4
       - name: Read the qualified core source
         id: source
         run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import runpy
-          print('commit=' + runpy.run_path('asus/build.py')['CORE'])
-          PY
+          commit=$(python3 -c "import runpy; print(runpy.run_path('asus/build.py')['CORE'])")
+          case "$commit" in
+            PENDING|'') echo 'Resolve the public core pins with .github/scripts/resolve_core_source.py first' >&2; exit 1;;
+          esac
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: LiuTangLei/tailscale
@@ -33,18 +34,14 @@ jobs:
           go-version: 1.27.4
           cache: true
           cache-dependency-path: core/go.sum
-      - name: Build from the qualified source
+      - name: Build both payloads and verify the committed release pins
         env:
           RELEASE: ${{ inputs.release }}
-          ARCH: ${{ matrix.arch }}
         run: |
-          python3 asus/build.py --source core --release "$RELEASE" --arch "$ARCH" --output asus/out --go go
+          python3 asus/release.py --source core --release "$RELEASE" \
+            --output asus/out --go go --jobs 4
       - uses: actions/upload-artifact@v4
         with:
-          name: asus-${{ matrix.arch }}
-          path: |
-            asus/out/tailscale-asus
-            asus/out/install-asus.sh
-            asus/out/*.gz
-            asus/out/*.manifest
-            asus/out/build-info-*.txt
+          name: asus-release
+          path: asus/out/*
+          if-no-files-found: error

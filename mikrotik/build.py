@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -9,8 +10,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 SOURCE = "https://github.com/LiuTangLei/tailscale.git"
-VERSION = "1.106.4-r1"
-REV = "39c34a3cb9f7de0b5447f4347706b986366c2c61"
+# Resolved from the public v1.106.4-r2 tag by
+# .github/scripts/resolve_core_source.py before the release build.
+VERSION = "1.106.4-r2"
+REV = "PENDING"
 KEEP = set("""
     bakedroots dns health ipnbus nattraversal osrouter peerapiclient
     udptransport unixsocketidentity useexitnode useroutes tailnetlock portmapper
@@ -38,6 +41,9 @@ def block_digest(path):
 
 def build_client(core):
     """Build from a clean checkout of REV, including a local release clone."""
+    if re.fullmatch(r"[0-9a-f]{40}", REV) is None or REV == "0" * 40:
+        raise SystemExit("Resolve the public core commit with "
+                         ".github/scripts/resolve_core_source.py first")
     OUT.mkdir(exist_ok=True)
     binary = OUT / "tailscaled"
     rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip()

@@ -2,12 +2,23 @@ name: Build MikroTik ARMv7 artifacts
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a separate non-Latest MikroTik release after the build and offline tests pass
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: mikrotik-router-release
+  cancel-in-progress: false
+
 jobs:
   build:
+    name: Build and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +36,16 @@ jobs:
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
           tag=$(python3 -c 'from build import VERSION; print("mikrotik-v" + VERSION)')
-          python3 release.py "$RELEASE_REPOSITORY" "$tag"
+          python3 release.py "$RELEASE_REPOSITORY" "$tag" > "$RUNNER_TEMP/mikrotik-command.txt"
+          cat "$RUNNER_TEMP/mikrotik-command.txt"
           (cd out && sha256sum --check SHA256SUMS)
+          {
+            echo "## MikroTik $tag command"
+            echo ""
+            echo '```routeros'
+            head -n 1 "$RUNNER_TEMP/mikrotik-command.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Exercise the offline installer helpers
         run: |
           docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,exec \
@@ -42,3 +61,125 @@ jobs:
             mikrotik/out/DEPENDENCIES.md
             mikrotik/out/SHA256SUMS
           if-no-files-found: error
+
+  release:
+    name: Publish separate non-Latest release
+    if: ${{ inputs.publish }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: mikrotik-v1.106.4-r2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the tested artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: mikrotik-armv7
+          path: mikrotik/out
+      - name: Verify downloaded artifacts before tagging
+        working-directory: mikrotik
+        run: |
+          set -eu
+          test "$(python3 -c 'from build import VERSION; print("mikrotik-v" + VERSION)')" = "$TAG"
+          (cd out && sha256sum --check SHA256SUMS)
+      - name: Refuse to replace any existing MikroTik tag or release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          if git ls-remote --exit-code origin "refs/tags/$TAG" "refs/tags/$TAG-files"; then
+            echo "Refusing to replace an existing $TAG or $TAG-files tag" >&2
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Refusing to replace existing release $TAG" >&2
+            exit 1
+          fi
+      - name: Stage the independent download tag and print the pinned command
+        id: download_tag
+        working-directory: mikrotik
+        run: |
+          set -eu
+          python3 release.py "$GITHUB_REPOSITORY" "$TAG" --stage-files > "$RUNNER_TEMP/mikrotik-command.txt"
+          cat "$RUNNER_TEMP/mikrotik-command.txt"
+          {
+            echo "command<<EOF"
+            head -n 1 "$RUNNER_TEMP/mikrotik-command.txt"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Refuse to publish a stale documented command
+        run: |
+          python3 .github/scripts/verify_mikrotik_command.py \
+            mikrotik/README.md "$TAG" mikrotik/out/install.rsc
+      - name: Push the immutable source and -files tags
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG" "refs/tags/$TAG-files"
+      - name: Create the draft release without changing Latest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.TAG }}
+          body: |
+            MikroTik RouterOS ARMv7 client and boot image for Tailscale AWG ${{ env.TAG }}.
+
+            This is a separate distribution channel and is intentionally **not** the repository's Latest release. The OpenWrt and ASUS installers remain on the versioned Latest release.
+
+            - [RouterOS installation and validation scope](https://github.com/${{ github.repository }}/blob/main/mikrotik/README.md)
+            - The six assets are also the immutable `${{ env.TAG }}-files` tree used by `/tool/fetch`.
+          prerelease: false
+          draft: true
+          append_body: false
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          make_latest: 'false'
+          files: |
+            mikrotik/out/boot.tar
+            mikrotik/out/tailscaled
+            mikrotik/out/install.rsc
+            mikrotik/out/LICENSE.tailscale
+            mikrotik/out/DEPENDENCIES.md
+            mikrotik/out/SHA256SUMS
+      - name: Verify the draft assets, then publish as non-Latest
+        uses: actions/github-script@v8
+        env:
+          TAG: ${{ env.TAG }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const crypto = require('crypto');
+            const names = ['boot.tar', 'tailscaled', 'install.rsc', 'LICENSE.tailscale', 'DEPENDENCIES.md', 'SHA256SUMS'];
+            const expected = new Map();
+            for (const name of names) {
+              expected.set(name, fs.readFileSync(path.join('mikrotik', 'out', name)));
+            }
+            const {data: release} = await github.rest.repos.getReleaseByTag({...context.repo, tag: process.env.TAG});
+            if (!release.draft) throw new Error('Expected an unpublished draft');
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, {...context.repo, release_id: release.id, per_page: 100});
+            if (assets.length !== expected.size) throw new Error('Release asset count mismatch');
+            for (const asset of assets) {
+              const bytes = expected.get(asset.name);
+              if (!bytes || bytes.length !== asset.size || asset.digest !== `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`) {
+                throw new Error(`Release asset verification failed: ${asset.name}`);
+              }
+            }
+            await github.rest.repos.updateRelease({...context.repo, release_id: release.id,
+              draft: false, make_latest: 'false'});
+      - name: Record the generated one-line command
+        run: |
+          {
+            echo "## MikroTik $TAG"
+            echo ""
+            echo '```routeros'
+            head -n 1 "$RUNNER_TEMP/mikrotik-command.txt"
+            echo '```'
+            echo ""
+            echo "The digest above is generated from the immutable \`$TAG-files\` tag. Update the documented command only after reviewing it."
+          } >> "$GITHUB_STEP_SUMMARY"

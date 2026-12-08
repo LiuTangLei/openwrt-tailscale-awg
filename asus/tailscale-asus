@@ -11,10 +11,15 @@ export PATH
 HOME_DIR=${TS_ASUS_HOME:-/jffs/addons/tailscale-awg}
 RUN_DIR=${TS_ASUS_RUN:-/tmp/tailscale-awg}
 REPO=LiuTangLei/openwrt-tailscale-awg
+# asus/release.py resolves these from the qualified core before a release.
+# PENDING fails closed, so a prepared tree can never install an unverified core.
+CORE_EXPECTED=PENDING
+CORE_TAG_EXPECTED=v1.106.4-r2
+QUIC_EXPECTED=v0.66.0-quic.1
 # build.py pins the full manifest with the self digest blanked out. The
 # downloaded self digest and the payload are verified separately.
-MANIFEST_ARM64_CONTENT_SHA256=dae5924287f9cf224d16f0b33a4a6866c726b56e21ee51d296df1f04a4fd4722
-MANIFEST_ARMV7_CONTENT_SHA256=365301161411beb42e71672c5afcb59490d1e2f1aeae0d3d3cd593f2af194719
+MANIFEST_ARM64_CONTENT_SHA256=PENDING
+MANIFEST_ARMV7_CONTENT_SHA256=PENDING
 DEFAULT_MIRRORS='https://gh-proxy.org https://ghfast.top direct'
 CUSTOM_MIRROR=''
 SELF=$(readlink -f "$0")
@@ -437,9 +442,9 @@ install_release() {
         download_release
     else cp "$MANIFEST" "$STAGE/manifest"; cp "$BUNDLE" "$STAGE/payload.gz"; fi
     manifest_check "$STAGE/manifest"
-    [ "$CORE_SHA" = a32d18362c987e5007eab9f76c69118947a7b047 ] || die "unexpected core"
-    [ "$(field "$STAGE/manifest" core_tag)" = v1.104.7 ] || die "unexpected core tag"
-    [ "$(field "$STAGE/manifest" quic)" = v0.65.0-quic.4 ] || die "unexpected QUIC version"
+    [ "$CORE_SHA" = "$CORE_EXPECTED" ] || die "unexpected core"
+    [ "$(field "$STAGE/manifest" core_tag)" = "$CORE_TAG_EXPECTED" ] || die "unexpected core tag"
+    [ "$(field "$STAGE/manifest" quic)" = "$QUIC_EXPECTED" ] || die "unexpected QUIC version"
     [ -z "$REQUESTED" ] || [ "$REQUESTED" = "$RELEASE" ] || die "release mismatch"
     [ "$(sha "$SELF")" = "$MANAGER_SHA" ] || die "installer/manifest mismatch; download the installer from the same release"
     cp "$SELF" "$STAGE/manager"; chmod 700 "$STAGE/manager"

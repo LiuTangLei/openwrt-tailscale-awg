@@ -1,6 +1,6 @@
 # Tailscale AWG / QUIC
 
-支持 OpenWrt、华硕原厂固件、Asuswrt-Merlin 和 MikroTik RouterOS。各平台的构建、安装和发布在本仓库维护。
+支持 OpenWrt、华硕原厂固件、Asuswrt-Merlin 和 MikroTik RouterOS。各平台的构建、安装和发布在本仓库维护。发布准备、版本映射与激活顺序见 [RELEASE.md](RELEASE.md)。
 
 ## OpenWrt 一键安装
 

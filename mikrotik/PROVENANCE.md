@@ -28,4 +28,6 @@ contain identical bytes. The generated wizard pins the payload digests; the
 terminal bootstrap pins the wizard's SHA-512.
 
 MikroTik releases use `make_latest=false` to preserve the existing OpenWrt and
-ASUS `releases/latest` installation entry points.
+ASUS `releases/latest` installation entry points. The v1.106.4-r2 rebuild keeps
+the same separate `mikrotik-v1.106.4-r2` source tag and
+`mikrotik-v1.106.4-r2-files` download tag; it never replaces the r1 assets.

@@ -15,6 +15,8 @@ pins, feed signing, build verification and release checks are unchanged.
 
 The documentation site, optional buildroot helpers and development containers
 are outside this integration. After this port, upstream 1.104.7 was merged
-separately: Go 1.27.4 and the API proxy identity fix. The qualified core is
-now v1.104.7 / a32d18362c987e5007eab9f76c69118947a7b047. Transport fork
-pins remain unchanged. Application and dependency tags are both unsuffixed.
+separately: Go 1.27.4 and the API proxy identity fix. The next router release is
+prepared against the qualified core tag v1.106.4-r2; its commit and archive hash
+are resolved only after that tag is public. Transport pins for the prepared
+release are WireGuard v0.0.37, QUIC v0.66.0-quic.1 and uTLS v1.8.3-quic.1.
+Application and dependency tags are independent.

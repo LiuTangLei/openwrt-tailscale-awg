@@ -1,11 +1,13 @@
 import unittest
-from release_metadata import read_package, release_tag
+from pathlib import Path
+from release_metadata import PENDING, read_package, release_tag
 
 
 SOURCE = """PKG_VERSION:=1.106.4
 PKG_RELEASE:=3
 PKG_SOURCE_VERSION:=v1.106.4-r2
 PKG_COMMIT:=39c34a3cb9f7de0b5447f4347706b986366c2c61
+PKG_HASH:=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 """
 
 
@@ -31,10 +33,30 @@ class ReleaseMetadataTests(unittest.TestCase):
                SOURCE.replace("v1.106.4-r2", "v1.104.7"),
                SOURCE.replace("v1.106.4-r2", "v1.106.4-r0"),
                SOURCE.replace("39c34a3cb9f7de0b5447f4347706b986366c2c61", "main"),
-               SOURCE.replace("39c34a3cb9f7de0b5447f4347706b986366c2c61", "0" * 40)]
+               SOURCE.replace("39c34a3cb9f7de0b5447f4347706b986366c2c61", "0" * 40),
+               SOURCE.replace("a" * 64, "PENDING"),
+               SOURCE.replace("a" * 64, "a" * 63)]
         for source in bad:
             with self.subTest(source=source), self.assertRaises(ValueError):
                 read_package(source)
+
+    def test_pending_core_is_described_but_never_publishable(self):
+        pending = SOURCE.replace(
+            "39c34a3cb9f7de0b5447f4347706b986366c2c61", PENDING)
+        with self.assertRaises(ValueError):
+            read_package(pending)
+        package = read_package(pending, allow_pending=True)
+        self.assertTrue(package["pending"])
+        self.assertEqual(package["source_tag"], "v1.106.4-r2")
+        self.assertEqual(release_tag(package), "v1.106.4-r3")
+
+    def test_repository_release_mapping(self):
+        makefile = Path(__file__).resolve().parents[2] / "package/tailscale/Makefile"
+        package = read_package(makefile.read_text(), allow_pending=True)
+        self.assertEqual(package["version"], "1.106.4")
+        self.assertEqual(package["release"], "1")
+        self.assertEqual(package["source_tag"], "v1.106.4-r2")
+        self.assertEqual(package["release_tag"], "v1.106.4-r1")
 
 
 if __name__ == "__main__":

@@ -6,10 +6,12 @@ set -eu
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/sbin:/opt/bin
 export PATH
-RELEASE=v1.104.7-r1
-MANAGER_SHA256=82c6cfec128b0b31266ef471c63491218244edd25c50039a35c713041c542a8e
-MANIFEST_ARM64_SHA256=b79baf17f61aada5d281572c8636e0abe607d2ecfc82a1cfae98a2700ee4e665
-MANIFEST_ARMV7_SHA256=13f9bcafe39ef80da9733d9bc4dcd42cbd3a32ef5d40ea34c984dafce9e264a0
+# asus/release.py rewrites RELEASE and the three digests for the built assets.
+# PENDING fails closed until that verified build is committed.
+RELEASE=v1.106.4-r1
+MANAGER_SHA256=PENDING
+MANIFEST_ARM64_SHA256=PENDING
+MANIFEST_ARMV7_SHA256=PENDING
 REPO=LiuTangLei/openwrt-tailscale-awg
 DEFAULT_MIRRORS='https://gh-proxy.org https://ghfast.top direct'
 HOME_DIR=${TS_ASUS_HOME:-/jffs/addons/tailscale-awg}
