@@ -16,6 +16,8 @@ PKG_QUIC_VERSION:=v0.65.0-quic.4
 PKG_UTLS_VERSION:=v1.8.3-0.20261021023852-7effde6a93dc
 
 PKG_HASH:=PENDING
+
+PKG_MAINTAINER:=test
 """
 
 GO_MOD = """module tailscale.com
@@ -88,6 +90,8 @@ class ResolveCoreSourceTests(unittest.TestCase):
         self.assertIn("PKG_UTLS_VERSION:=v1.8.3-quic.1", updated)
         self.assertIn("PKG_RELEASE:=1", updated)
         self.assertIn("PKG_NAME:=tailscale", updated)
+        self.assertIn("PKG_UTLS_VERSION:=v1.8.3-quic.1\n\nPKG_HASH:=", updated)
+        self.assertIn("PKG_HASH:=" + digest + "\n\nPKG_MAINTAINER:", updated)
         self.assertEqual(resolve.inspect(updated, "v1.106.4-r2", COMMIT, digest, modules), [])
 
         mikrotik = resolve.update_mikrotik(MIKROTIK, "v1.106.4-r2", COMMIT)

@@ -25,12 +25,8 @@ Copy the whole line. It pins the SHA-512 of the installer from the
 in this repository. The wizard verifies both payloads before setup.
 You can also [build locally](MANUAL.md#local-build).
 
-> The `v1.106.4-r2` digest below is generated from the built `install.rsc`.
-> The publish workflow refuses to create the release while this placeholder
-> remains, so update it from the workflow summary before publishing.
-
 ```routeros
-{ :if ([:len [/system/package/find where name="container" and disabled=no]]=0) do={:error "Install the matching container package first"}; :local s ([/tool/fetch url="https://raw.githubusercontent.com/LiuTangLei/openwrt-tailscale-awg/refs/tags/mikrotik-v1.106.4-r2-files/install.rsc" check-certificate=yes output=user as-value]->"data"); :if ([:convert $s transform=sha512 to=hex]!="PENDING_MIKROTIK_SHA512") do={:error "Installer checksum mismatch"}; [:parse $s] }
+{ :if ([:len [/system/package/find where name="container" and disabled=no]]=0) do={:error "Install the matching container package first"}; :local s ([/tool/fetch url="https://raw.githubusercontent.com/LiuTangLei/openwrt-tailscale-awg/refs/tags/mikrotik-v1.106.4-r2-files/install.rsc" check-certificate=yes output=user as-value]->"data"); :if ([:convert $s transform=sha512 to=hex]!="10c659bdaea4b3e5c1076190fddcab86b670df791dd2e41fa16331c8e79df185101a48992e04834ae9d61d11129fd579520b31f2082bd8c2be9a1794bc59be3a") do={:error "Installer checksum mismatch"}; [:parse $s] }
 ```
 
 1. Check the detected USB slot, bridge, subnet and WAN members. Enter the

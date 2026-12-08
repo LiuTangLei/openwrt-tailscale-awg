@@ -41,7 +41,9 @@ def field(text, name, separator=":="):
 
 
 def replace_field(text, name, value, separator=":="):
-    pattern = r"(?m)^" + re.escape(name) + re.escape(separator) + r"\S+\s*$"
+    # Match only the field line; \s* at end-of-line would also consume the
+    # following blank line and slowly flatten the Makefile.
+    pattern = r"(?m)^" + re.escape(name) + re.escape(separator) + r"[^\r\n]*$"
     replacement = name + separator + value
     updated, count = re.subn(pattern, replacement, text)
     if count != 1:
