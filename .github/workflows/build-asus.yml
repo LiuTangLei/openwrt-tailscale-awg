@@ -38,7 +38,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
           ARCH: ${{ matrix.arch }}
         run: |
-          python3 asus/build.py --source core --release "$RELEASE" --arch "$ARCH" --output asus/out --go "$PWD/core/tool/go"
+          python3 asus/build.py --source core --release "$RELEASE" --arch "$ARCH" --output asus/out --go go
       - uses: actions/upload-artifact@v4
         with:
           name: asus-${{ matrix.arch }}
