@@ -1,6 +1,6 @@
 # Tailscale AWG / QUIC
 
-支持 OpenWrt、华硕原厂固件和 Asuswrt-Merlin，包含 AWG 与 QUIC 传输。
+支持 OpenWrt、华硕原厂固件、Asuswrt-Merlin 和 MikroTik RouterOS。各平台的构建、安装和发布在本仓库维护。
 
 ## OpenWrt 一键安装
 
@@ -24,5 +24,13 @@ curl -fsSL https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/latest/d
 安装脚本从 GitHub 下载。如果路由器无法直连，可以在电脑上下载脚本后传到路由器。
 脚本支持 `--no-menu`，并为有固定校验值的文件提供镜像回退，可用 `--mirror https://<镜像>` 或 `TS_ASUS_MIRROR` 指定首选镜像。
 问题请提交 [Issue](https://github.com/LiuTangLei/openwrt-tailscale-awg/issues)。
+
+## MikroTik RouterOS ARMv7
+
+使用 [MikroTik 安装向导](mikrotik/README.md)部署配套的精简客户端和启动容器，可选 LAN 出口、子网广播和指定设备的 WebFig 访问。
+
+MikroTik 使用独立的 `mikrotik-*` 发布标签；OpenWrt/华硕继续使用现有的版本和软件源。MikroTik 安装命令固定下载版本和校验值，详见[安装说明](mikrotik/README.md)。通用 Linux ARMv7 二进制和 Docker 镜像仍由 [Tailscale 核心仓库](https://github.com/LiuTangLei/tailscale/releases)发布。
+
+MikroTik 的新版构建经过隔离容器和 ARMv7 模拟执行验证，真实 RouterOS 硬件及 32 MiB 运行内存预算仍需按[说明](mikrotik/README.md)验证。
 
 OpenWrt 安装脚本基于 [GuNanOvO/openwrt-tailscale](https://github.com/GuNanOvO/openwrt-tailscale)。

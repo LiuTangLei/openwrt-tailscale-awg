@@ -106,25 +106,10 @@ jobs:
               owner: 'LiuTangLei',
               repo: 'tailscale'
             });
-            if (data.draft || data.prerelease || !/^v\d+\.\d+\.\d+$/.test(data.tag_name)) {
+            if (data.draft || data.prerelease || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-r[1-9]\d*)?$/.test(data.tag_name)) {
               throw new Error('Expected a published stable fork release');
             }
             core.setOutput('tag', data.tag_name);
-
-      - name: Get latest release tag from openwrt-tailscale
-        id: get_small
-        uses: actions/github-script@v6
-        with:
-          script: |
-            try {
-              const { data } = await github.rest.repos.getLatestRelease({
-                owner: '${{ env.REPO_SMALL_OWNER }}',
-                repo: '${{ env.REPO_SMALL_NAME }}'
-              });
-              core.setOutput('tag', data?.tag_name || '');
-            } catch (error) {
-              core.setOutput('tag', '');
-            }
 
       - name: Compare versions
         id: compare
@@ -132,22 +117,8 @@ jobs:
           CHECK_METHOD: ${{ steps.load-method.outputs.method }}
           FORK_VERSION: ${{ steps.get_tag_release.outputs.tag }}
           GHCR_VERSION: ${{ steps.get_ghcr.outputs.stable_version }}
-          PACKAGE_VERSION: ${{ steps.get_small.outputs.tag }}
         run: |
-          # Only published fork releases can trigger a package build.
-          # Package rebuild suffixes (-rN) must not trigger a downgrade loop.
-          current_core="${PACKAGE_VERSION%-r*}"
-          should_build=false
-          if [ "$FORK_VERSION" != "$current_core" ]; then
-            if [ "$CHECK_METHOD" != "ghcr" ] || [ "${GHCR_VERSION#v}" = "${FORK_VERSION#v}" ]; then
-              should_build=true
-            fi
-          fi
-          echo "Fork: $FORK_VERSION; package: $PACKAGE_VERSION; build: $should_build"
-          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
-          # Application and dependency tags use the same bare version.
-          echo "selected_version=${FORK_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "check_method=$CHECK_METHOD" >> "$GITHUB_OUTPUT"
+          python3 .github/scripts/check-core-version.py
 
 
   trigger-build:

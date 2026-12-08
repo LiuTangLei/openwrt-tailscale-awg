@@ -9,8 +9,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 SOURCE = "https://github.com/LiuTangLei/tailscale.git"
-VERSION = "1.106.4"
-REV = "0c9ba95148691c940c355a3c388daf5de9460432"
+VERSION = "1.106.4-r1"
+REV = "39c34a3cb9f7de0b5447f4347706b986366c2c61"
 KEEP = set("""
     bakedroots dns health ipnbus nattraversal osrouter peerapiclient
     udptransport unixsocketidentity useexitnode useroutes tailnetlock portmapper
@@ -50,11 +50,11 @@ def build_client(core):
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="arm",
                GOARM="7", GOTOOLCHAIN="go1.27.4", GOWORK="off", GOFLAGS="",
                GOMAXPROCS="2", GOPROXY="https://proxy.golang.org",
-               GOSUMDB="sum.golang.org", GOPRIVATE="", GONOSUMDB="")
+               GOSUMDB="sum.golang.org", GOPRIVATE="", GONOPROXY="", GONOSUMDB="")
     ld = ("-s -w -buildid= -X tailscale.com/version.shortStamp=" + VERSION +
           " -X tailscale.com/version.longStamp=" + VERSION + "-routeros" +
           " -X tailscale.com/version.gitCommitStamp=" + REV)
-    subprocess.run(["go", "build", "-mod=readonly", "-p=2", "-trimpath",
+    subprocess.run(["go", "build", "-mod=readonly", "-p=1", "-trimpath",
                     "-buildvcs=false", "-tags", tags(core), "-ldflags", ld,
                     "-o", str(binary), "./cmd/tailscaled"], cwd=core, env=env, check=True)
     return binary

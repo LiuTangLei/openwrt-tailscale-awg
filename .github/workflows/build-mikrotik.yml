@@ -1,0 +1,44 @@
+name: Build MikroTik ARMv7 artifacts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.4
+          cache: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the pinned client and matching boot image
+        working-directory: mikrotik
+        run: python3 build.py
+      - name: Bundle the versioned installation wizard
+        working-directory: mikrotik
+        env:
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          tag=$(python3 -c 'from build import VERSION; print("mikrotik-v" + VERSION)')
+          python3 release.py "$RELEASE_REPOSITORY" "$tag"
+          (cd out && sha256sum --check SHA256SUMS)
+      - name: Exercise the offline installer helpers
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,exec \
+            -v "$PWD/mikrotik:/src:ro" alpine:3.24 /bin/sh /src/test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mikrotik-armv7
+          path: |
+            mikrotik/out/boot.tar
+            mikrotik/out/tailscaled
+            mikrotik/out/install.rsc
+            mikrotik/out/LICENSE.tailscale
+            mikrotik/out/DEPENDENCIES.md
+            mikrotik/out/SHA256SUMS
+          if-no-files-found: error
