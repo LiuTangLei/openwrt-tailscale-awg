@@ -4,7 +4,7 @@
 
 # [Tailscale-AWG Repository for OpenWrt](https://github.com/LiuTangLei/openwrt-tailscale-awg/tree/feed)
 
-**Current release: [v1.104.7](https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/tag/v1.104.7)**
+**Current release: [v1.106.4-r1](https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/tag/v1.106.4-r1)**
 ## Repository Setup
 
 Choose the setup method according to your OpenWrt version.
