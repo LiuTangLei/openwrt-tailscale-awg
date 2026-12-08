@@ -11,6 +11,7 @@ import json
 import os
 import pty
 import re
+import runpy
 from pathlib import Path
 import shutil
 import signal
@@ -27,7 +28,11 @@ RUN = Path('/tmp/tailscale-awg')
 INPUTS = Path('/tmp/inputs')
 ENV = dict(os.environ, TS_ASUS_HOME=str(HOME), TS_ASUS_RUN=str(RUN))
 SHELL = os.environ.get('TEST_SHELL', '/bin/sh')
-CORE = 'a32d18362c987e5007eab9f76c69118947a7b047'
+QUALIFIED = runpy.run_path(str(REPO / 'asus/build.py'))
+CORE = QUALIFIED['CORE']
+VERSION = QUALIFIED['VERSION']
+CORE_TAG = QUALIFIED['CORE_TAG']
+QUIC = QUALIFIED['QUIC']
 # The bootstrap pins this release; its gzip bytes match every rebuild tag.
 RELEASE = re.search(r'^RELEASE=(\S+)$', (REPO / 'asus/install.sh').read_text(), re.M).group(1)
 
@@ -56,8 +61,8 @@ def make_bundle(release='v1.104.7', binary=None, **changes):
     else:
         raw = binary
         archive.write_bytes(gzip.compress(binary, mtime=0))
-    data = dict(format='1', release=release, version='1.104.7', arch='arm64',
-                core=CORE, core_tag='v1.104.7', quic='v0.65.0-quic.4',
+    data = dict(format='1', release=release, version=VERSION, arch='arm64',
+                core=CORE, core_tag=CORE_TAG, quic=QUIC,
                 go='go1.27.4', build_tags='ts_include_cli,ts_omit_clientupdate,ts_omit_flashappliance',
                 sha256=sha(archive), binary_sha256=hashlib.sha256(raw).hexdigest(),
                 binary_bytes=str(len(raw)), manager_sha256=sha(MANAGER))
@@ -223,7 +228,7 @@ esac
     def test_01_real_daemon_ram_execution_and_offline_boot(self):
         install()
         self.assertIn('running', command('status'))
-        self.assertIn('1.104.7', command('cli', 'version'))
+        self.assertIn(VERSION, command('cli', 'version'))
         state = HOME / 'state/sentinel'; state.write_text('identity-must-survive')
         pid = (RUN / 'daemon.pid').read_text().split()[0]
         self.assertTrue(os.readlink(f'/proc/{pid}/exe').startswith(str(RUN)))
@@ -452,7 +457,7 @@ esac
         old_core = '42e1cdcb7e058f64104aa7f4f42e7b3dda015253'
         old_raw = gzip.decompress(Path(os.environ['TS_ASUS_BASELINE_BUNDLE']).read_bytes())
         old_manager = INPUTS / 'old-manager'; INPUTS.mkdir(exist_ok=True)
-        old_manager.write_text(MANAGER.read_text().replace(CORE, old_core).replace('1.104.7', '1.104.6'))
+        old_manager.write_text(MANAGER.read_text().replace(CORE, old_core).replace(CORE_TAG, 'v1.104.6'))
         archive, manifest = make_bundle('v1.104.6', binary=old_raw, core=old_core,
                                         core_tag='v1.104.6', version='1.104.6', manager_sha256=sha(old_manager))
         result = subprocess.run([SHELL, str(old_manager), 'install', '--bundle', str(archive),
@@ -463,7 +468,7 @@ esac
         self.assertEqual(current(), 'v1.104.6-arm64')
         self.assertIn('1.104.6', command('cli', 'version'))
         install()
-        self.assertIn('1.104.7', command('cli', 'version'))
+        self.assertIn(VERSION, command('cli', 'version'))
         command('rollback')
         self.assertEqual(current(), 'v1.104.6-arm64')
         self.assertIn('1.104.6', command('cli', 'version'))
@@ -664,8 +669,8 @@ esac
         INPUTS.mkdir(exist_ok=True)
         raw = b'forged ' + CORE.encode()
         (INPUTS / 'forged.gz').write_bytes(gzip.compress(raw, mtime=0))
-        data = dict(format='1', release=RELEASE, version='1.104.7', arch='arm64', core=CORE,
-                    core_tag='v1.104.7', quic='v0.65.0-quic.4', sha256=sha(INPUTS / 'forged.gz'),
+        data = dict(format='1', release=RELEASE, version=VERSION, arch='arm64', core=CORE,
+                    core_tag=CORE_TAG, quic=QUIC, sha256=sha(INPUTS / 'forged.gz'),
                     binary_sha256=hashlib.sha256(raw).hexdigest(), binary_bytes=str(len(raw)),
                     manager_sha256=sha(MANAGER))
         (INPUTS / 'forged.manifest').write_text(''.join(f'{k}={v}\n' for k, v in data.items()))

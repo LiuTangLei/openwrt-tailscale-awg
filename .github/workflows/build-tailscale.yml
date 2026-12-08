@@ -3,6 +3,11 @@ name: Smaller Tailscale-AWG Build Pipeline
 on:
   workflow_dispatch:
     inputs:
+      publish:
+        description: Publish after the complete build passes; false only uploads artifacts
+        required: true
+        type: boolean
+        default: false
       prerelease:
         description: Publish a preview without changing the production feed
         required: true
@@ -13,6 +18,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: router-package-release
+  cancel-in-progress: false
 
 env:
   SOFTWARE_NAME: "Tailscale-AWG"
@@ -33,7 +42,33 @@ jobs:
     outputs:
       upx_ver: ${{ steps.check_upx.outputs.upx_ver }}
       go_version: ${{ steps.check_go.outputs.go_version }}
+      release_tag: ${{ steps.release_metadata.outputs.release_tag }}
+      source_tag: ${{ steps.release_metadata.outputs.source_tag }}
+      source_commit: ${{ steps.release_metadata.outputs.source_commit }}
     steps:
+      - uses: actions/checkout@v5
+      - name: Validate source and package release identity
+        id: release_metadata
+        env:
+          PREVIEW: ${{ inputs.prerelease || false }}
+        run: python3 .github/scripts/release_metadata.py >> "$GITHUB_OUTPUT"
+      - name: Refuse to replace an existing version
+        if: ${{ inputs.publish || github.event.client_payload.publish == true }}
+        uses: actions/github-script@v8
+        env:
+          RELEASE_TAG: ${{ steps.release_metadata.outputs.release_tag }}
+        with:
+          script: |
+            for (const check of [
+              () => github.rest.repos.getReleaseByTag({...context.repo, tag: process.env.RELEASE_TAG}),
+              () => github.rest.git.getRef({...context.repo, ref: `tags/${process.env.RELEASE_TAG}`})
+            ]) {
+              try { await check(); } catch (error) {
+                if (error.status === 404) continue;
+                throw error;
+              }
+              throw new Error(`Refusing to replace ${process.env.RELEASE_TAG}; use a new package revision`);
+            }
       # ----------------- UPX -----------------
       - name: Check Latest UPX Version
         id: check_upx
@@ -370,13 +405,13 @@ jobs:
 
   deploy:
     name: Deploy Feed
-    if: ${{ !inputs.prerelease }}
-    needs: [build]
+    if: ${{ !inputs.prerelease && (inputs.publish || github.event.client_payload.publish == true) }}
+    needs: [prepare, build, release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      RELEASE_TAG: v${{ needs.build.outputs.version }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
       RELEASE_VERSION: ${{ needs.build.outputs.version }}
       BUILD_DATE: ${{ needs.build.outputs.date }}
     steps:
@@ -405,27 +440,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Configure Git for committing and pushing changes
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Create a new orphan branch for the feed
+          set -euo pipefail
+          # Preserve feed history and reject a concurrent update instead of
+          # overwriting the feed with a force push.
           mkdir deploy_workspace
           cd deploy_workspace
           git init
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
 
           # Set up remote with authentication using the GITHUB_TOKEN
           git remote add origin "https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git checkout --orphan feed
-
-          # Fetch the latest main branch to get the feed template
-          git fetch origin main --depth=1
-          git checkout origin/main -- feed_template/
-
-          # Copy feed template files to the root of the branch
-          cp -r feed_template/* ./
-          rm -rf feed_template
-          sed -i -E "/Current release:/s@v[0-9]+\.[0-9]+\.[0-9]+@${RELEASE_TAG}@g" README.md README_en.md
+          git fetch origin feed --depth=1
+          git checkout -b feed FETCH_HEAD
+          git rm -rf --ignore-unmatch .
+          cp -r ../repo/feed_template/. ./
+          sed -i -E "/Current release:/s@v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?@${RELEASE_TAG}@g" README.md README_en.md
 
           # Create .nojekyll to prevent GitHub Pages from ignoring files with underscores
           touch .nojekyll
@@ -508,20 +538,23 @@ jobs:
           # Commit and push changes to the feed branch
           git add -A
           git commit -m "Update feed: ${{ env.BUILD_DATE }}"
-          git push origin feed --force
+          git push origin HEAD:feed
 
   # Release To GitHub Release
 
   release:
     name: Create Release
-    needs: [build]
+    if: ${{ inputs.publish || github.event.client_payload.publish == true }}
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      RELEASE_TAG: v${{ needs.build.outputs.version }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
       RELEASE_VERSION: ${{ needs.build.outputs.version }}
       RELEASE: ${{ needs.build.outputs.release }}
+      CORE_TAG: ${{ needs.prepare.outputs.source_tag }}
+      CORE_COMMIT: ${{ needs.prepare.outputs.source_commit }}
       BUILD_DATE: ${{ needs.build.outputs.date }}
     steps:
 
@@ -551,8 +584,8 @@ jobs:
             ipk_old="$arch_dir/tailscale-${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}.ipk"
             apk_old="$arch_dir/tailscale-${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}.apk"
 
-            ipk_new="$arch_dir/tailscale_${{ env.RELEASE_VERSION }}_${arch}.ipk"
-            apk_new="$arch_dir/tailscale_${{ env.RELEASE_VERSION }}_${arch}.apk"
+            ipk_new="$arch_dir/tailscale_${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}_${arch}.ipk"
+            apk_new="$arch_dir/tailscale_${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}_${arch}.apk"
 
             if [ -f "$ipk_old" ]; then
               mv "$ipk_old" "$ipk_new"
@@ -577,8 +610,10 @@ jobs:
             [ -d "$arch_dir" ] || continue
             arch=$(basename "$arch_dir")
 
-            ipk_file=$(ls "$arch_dir"/tailscale_${{ env.RELEASE_VERSION }}_${arch}.ipk 2>/dev/null | xargs -n1 basename || echo "none")
-            apk_file=$(ls "$arch_dir"/tailscale_${{ env.RELEASE_VERSION }}_${arch}.apk 2>/dev/null | xargs -n1 basename || echo "none")
+            ipk_file="tailscale_${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}_${arch}.ipk"
+            apk_file="tailscale_${{ env.RELEASE_VERSION }}-r${{ env.RELEASE }}_${arch}.apk"
+            [ -s "$arch_dir/$ipk_file" ] || ipk_file=none
+            [ -s "$arch_dir/$apk_file" ] || apk_file=none
 
             if [ "$ipk_file" != "none" ]; then
               ipk_link="[${ipk_file}](https://github.com/${{ env.REPO_SMALL_OWNER }}/${{ env.REPO_SMALL_NAME }}/releases/download/${{ env.RELEASE_TAG }}/${ipk_file})"
@@ -630,7 +665,6 @@ jobs:
 
       - name: Check whether the release already exists
         id: existing_release
-        if: ${{ !inputs.prerelease }}
         uses: actions/github-script@v8
         with:
           script: |
@@ -640,7 +674,7 @@ jobs:
                 repo: context.repo.repo,
                 tag: process.env.RELEASE_TAG
               });
-              core.setOutput('exists', 'true');
+              throw new Error(`Refusing to replace ${process.env.RELEASE_TAG}`);
             } catch (error) {
               if (error.status !== 404) throw error;
               core.setOutput('exists', 'false');
@@ -666,25 +700,44 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ inputs.prerelease || false }}
-          append_body: true
+          draft: true
+          append_body: false
+          overwrite_files: false
+          fail_on_unmatched_files: true
           name: "${{ env.RELEASE_TAG }}"
           body: ${{ steps.generate_release_markdown.outputs.release_body }}
           files: |
             ${{ env.ARTIFACT_DIR }}/**/*.ipk
             ${{ env.ARTIFACT_DIR }}/**/*.apk
             ${{ steps.asus_installer.outputs.path }}
-
-      # SYNC REPO
-
-      - name: Sync to Repo
+      - name: Verify uploaded assets before making the release public
         uses: actions/github-script@v8
         with:
           script: |
-            await github.rest.git.createTag({
-              owner: '${{ env.REPO_SMALL_OWNER }}',
-              repo: '${{ env.REPO_SMALL_NAME }}',
-              tag: '${{ env.RELEASE_TAG }}',
-              message: 'Release ${{ env.RELEASE_TAG }}',
-              object: '${{ github.sha }}',
-              type: 'commit'
-            })
+            const fs = require('fs');
+            const path = require('path');
+            const crypto = require('crypto');
+            const expected = new Map();
+            for (const dir of fs.readdirSync(process.env.ARTIFACT_DIR)) {
+              const base = path.join(process.env.ARTIFACT_DIR, dir);
+              if (!fs.statSync(base).isDirectory()) continue;
+              for (const name of fs.readdirSync(base)) {
+                if (!/\.(ipk|apk)$/.test(name)) continue;
+                if (expected.has(name)) throw new Error(`Duplicate asset ${name}`);
+                expected.set(name, fs.readFileSync(path.join(base, name)));
+              }
+            }
+            const bootstrap = path.join(process.env.RUNNER_TEMP, 'install-asus.sh');
+            expected.set('install-asus.sh', fs.readFileSync(bootstrap));
+            const {data: release} = await github.rest.repos.getReleaseByTag({...context.repo, tag: process.env.RELEASE_TAG});
+            if (!release.draft) throw new Error('Expected an unpublished draft');
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, {...context.repo, release_id: release.id, per_page: 100});
+            if (assets.length !== expected.size) throw new Error('Release asset count mismatch');
+            for (const asset of assets) {
+              const bytes = expected.get(asset.name);
+              if (!bytes || bytes.length !== asset.size || asset.digest !== `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`) {
+                throw new Error(`Release asset verification failed: ${asset.name}`);
+              }
+            }
+            await github.rest.repos.updateRelease({...context.repo, release_id: release.id,
+              draft: false, make_latest: release.prerelease ? 'false' : 'true'});

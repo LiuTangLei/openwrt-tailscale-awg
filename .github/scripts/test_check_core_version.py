@@ -43,6 +43,24 @@ class CoreVersionTests(unittest.TestCase):
             with self.subTest(fork=fork, source=source), self.assertRaises(ValueError):
                 version.select_update(fork, source, "ghcr", "")
 
+    def test_failed_build_retries_the_qualified_source(self):
+        for published in ("", "v1.104.7-r1", "mikrotik-v1.106.4-r1"):
+            with self.subTest(published=published):
+                self.assertEqual(version.select_update(
+                    "v1.106.4-r1", "v1.106.4-r1", "tag",
+                    published_package=published, package_tag="v1.106.4-r2"),
+                    (True, "qualified-package-not-published"))
+        self.assertEqual(version.select_update(
+            "v1.106.4-r1", "v1.106.4-r1", "tag",
+            published_package="v1.106.4-r2", package_tag="v1.106.4-r2"),
+            (False, "current"))
+
+    def test_retry_does_not_qualify_a_new_core_revision(self):
+        self.assertEqual(version.select_update(
+            "v1.106.4-r2", "v1.106.4-r1", "tag",
+            published_package="", package_tag="v1.106.4-r1"),
+            (False, "revision-needs-platform-qualification"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,10 @@ name: Daily Tailscale Version Check
 permissions:
   contents: read
 
+concurrency:
+  group: router-version-check
+  cancel-in-progress: false
+
 on:
   schedule:
     - cron: '0 4,8,18,22 * * *'
@@ -55,7 +59,7 @@ jobs:
       - name: Get GHCR stable version
         id: get_ghcr
         if: steps.load-method.outputs.method == 'ghcr'
-        uses: actions/github-script@v6
+        uses: actions/github-script@v8
         env:
           GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
         with:
@@ -99,7 +103,7 @@ jobs:
 
       - name: Get latest published fork release
         id: get_tag_release
-        uses: actions/github-script@v6
+        uses: actions/github-script@v8
         with:
           script: |
             const { data } = await github.rest.repos.getLatestRelease({
@@ -111,12 +115,30 @@ jobs:
             }
             core.setOutput('tag', data.tag_name);
 
+      - name: Get the last successfully published router release
+        id: get_router_release
+        uses: actions/github-script@v8
+        with:
+          script: |
+            try {
+              const { data } = await github.rest.repos.getLatestRelease(context.repo);
+              const complete = !data.draft && !data.prerelease &&
+                /^v\d+\.\d+\.\d+(?:-r[1-9]\d*)?$/.test(data.tag_name) &&
+                data.assets.some(asset => asset.name.endsWith('.ipk')) &&
+                data.assets.some(asset => asset.name.endsWith('.apk'));
+              core.setOutput('tag', complete ? data.tag_name : '');
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              core.setOutput('tag', '');
+            }
+
       - name: Compare versions
         id: compare
         env:
           CHECK_METHOD: ${{ steps.load-method.outputs.method }}
           FORK_VERSION: ${{ steps.get_tag_release.outputs.tag }}
           GHCR_VERSION: ${{ steps.get_ghcr.outputs.stable_version }}
+          ROUTER_RELEASE: ${{ steps.get_router_release.outputs.tag }}
         run: |
           python3 .github/scripts/check-core-version.py
 
@@ -152,8 +174,15 @@ jobs:
           set -euo pipefail
           RAW_VER="${{ steps.get_commit.outputs.version }}"
           NEW_VER=$(echo "$RAW_VER" | sed 's/^v//')
-          PACKAGE_VER="$NEW_VER"
           NEW_COMMIT="${{ steps.get_commit.outputs.commit }}"
+          CURRENT_SOURCE=$(sed -n 's/^PKG_SOURCE_VERSION:=//p' package/tailscale/Makefile)
+          if [ "$RAW_VER" = "$CURRENT_SOURCE" ]; then
+            echo "Retrying the existing qualified package without resetting its revision."
+            exit 0
+          fi
+          # Newly selected sources here are bare tags. Core -rN updates need
+          # explicit platform qualification in check-core-version.py.
+          PACKAGE_VER="$NEW_VER"
           
           SOURCE_URL="https://codeload.github.com/LiuTangLei/tailscale/tar.gz/v${NEW_VER}?"
           echo "Downloading from $SOURCE_URL to calculate hash..."
@@ -172,11 +201,14 @@ jobs:
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git add package/tailscale/Makefile version
-          git commit -m "chore: update tailscale to ${{ steps.get_commit.outputs.version}} (${{ steps.get_commit.outputs.commit }})" || true
-          git push origin main
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update tailscale to ${{ steps.get_commit.outputs.version}} (${{ steps.get_commit.outputs.commit }})"
+            git push origin HEAD:main
+          fi
 
       - name: Trigger build workflow
         uses: peter-evans/repository-dispatch@v4
         with:
           event-type: build-tailscale
           token: ${{ secrets.PAT_TOKEN }}
+          client-payload: '{"publish": true}'

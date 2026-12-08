@@ -9,10 +9,24 @@ import re
 import shutil
 import subprocess
 
-CORE = "a32d18362c987e5007eab9f76c69118947a7b047"
-VERSION = "1.104.7"
 TAGS = "ts_include_cli,ts_omit_clientupdate,ts_omit_flashappliance"
 ROOT = Path(__file__).resolve().parent
+
+
+def qualified_field(name):
+    text = (ROOT.parent / "package/tailscale/Makefile").read_text()
+    values = re.findall(r"^" + name + r":=(\S+)\s*$", text, re.MULTILINE)
+    if len(values) != 1:
+        raise ValueError("Expected one qualified " + name)
+    return values[0]
+
+
+CORE = qualified_field("PKG_COMMIT")
+VERSION = qualified_field("PKG_VERSION")
+CORE_TAG = qualified_field("PKG_SOURCE_VERSION")
+WIREGUARD = qualified_field("PKG_WIREGUARD_VERSION")
+QUIC = qualified_field("PKG_QUIC_VERSION")
+UTLS = qualified_field("PKG_UTLS_VERSION")
 
 
 def run(args, **kwargs):
@@ -32,7 +46,10 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--arch", choices=("arm64", "armv7"), default="arm64")
     p.add_argument("--go", default="go")
+    p.add_argument("--jobs", type=int, default=2)
     args = p.parse_args()
+    if args.jobs < 1:
+        p.error("--jobs must be positive")
     if not re.fullmatch(re.escape(f"v{VERSION}") + r"(-r[1-9][0-9]*)?", args.release):
         p.error(f"use v{VERSION} or a package rebuild tag such as v{VERSION}-r1")
     if args.payload and args.release == f"v{VERSION}":
@@ -59,25 +76,32 @@ def main():
             p.error("source must be clean")
         env = dict(os.environ, CGO_ENABLED="0", GOOS="linux",
                    GOARCH="arm64" if args.arch == "arm64" else "arm", GOARM="7",
-                   GOARM64="v8.0", GOTOOLCHAIN="local", GOFLAGS="", GOWORK="off", GOMAXPROCS="4")
+                   GOARM64="v8.0", GOTOOLCHAIN="local", GOFLAGS="", GOWORK="off", GOMAXPROCS=str(args.jobs))
         ldflags = (f"-s -w -buildid= -X tailscale.com/version.longStamp={VERSION} "
                    f"-X tailscale.com/version.shortStamp={VERSION} "
                    f"-X tailscale.com/version.gitCommitStamp={CORE}")
-        subprocess.run([args.go, "build", "-p=4", "-mod=readonly", "-trimpath", "-tags", TAGS,
+        subprocess.run([args.go, "build", f"-p={args.jobs}", "-mod=readonly", "-trimpath", "-tags", TAGS,
                         "-ldflags", ldflags, "-o", str(binary), "./cmd/tailscaled"],
                        cwd=source, env=env, check=True)
         with binary.open("rb") as src, archive.open("wb") as dst:
             with gzip.GzipFile(filename="", mode="wb", fileobj=dst, compresslevel=9, mtime=0) as gz:
                 shutil.copyfileobj(src, gz)
     info = run([args.go, "version", "-m", str(binary)])
-    for marker in ("CGO_ENABLED=0", "go1.27.4", "v0.65.0-quic.4", "v0.0.35", "7effde6a93dc"):
+    for marker in ("CGO_ENABLED=0", "go1.27.4"):
         if marker not in info:
             raise SystemExit(f"missing build identity: {marker}")
+    for setting in ("GOOS=linux", "GOARCH=" + ("arm64" if args.arch == "arm64" else "arm")):
+        if re.search(r"(?m)^\s*build\s+" + re.escape(setting) + r"\s*$", info) is None:
+            raise SystemExit(f"unexpected target platform: {setting}")
+    for module, version in (("wireguard-go", WIREGUARD), ("quic-go", QUIC), ("utls", UTLS)):
+        if re.search(r"(?m)^\s*(?:dep|=>)\s+github\.com/LiuTangLei/" + re.escape(module) +
+                     r"\s+" + re.escape(version) + r"\s", info) is None:
+            raise SystemExit(f"unexpected module identity: {module} {version}")
     if CORE.encode() not in binary.read_bytes():
         raise SystemExit("embedded commit mismatch")
     (output / f"build-info-{args.arch}.txt").write_text(info + "\n")
     manifest = dict(format=1, release=args.release, version=VERSION, arch=args.arch,
-                    core=CORE, core_tag="v1.104.7", quic="v0.65.0-quic.4",
+                    core=CORE, core_tag=CORE_TAG, quic=QUIC,
                     go="go1.27.4", build_tags=TAGS, sha256=digest(archive),
                     binary_sha256=digest(binary), binary_bytes=binary.stat().st_size,
                     manager_sha256="")
