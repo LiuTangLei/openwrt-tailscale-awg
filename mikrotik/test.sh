@@ -3,6 +3,30 @@
 set -eu
 cd /src
 for f in init.sh ctl.sh webfig.sh enroll.sh; do sh -n "$f"; done
+# Static RouterOS checks. install.rsc is never executed here; release.py
+# substitutes payload values and @include blocks before deployment.
+for text in \
+    ':local finalizing ($stateDir . "finalizing")' \
+    '[:len [/file/find where name=$finalizing]]=0' \
+    'Type RESUME to retry sign-in and verification' \
+    ':local cleanup do={'; do
+    grep -Fq -- "$text" install.rsc
+done
+test "$(grep -Fc -- '/file/remove [find where name=$finalizing]' install.rsc)" -eq 1
+# start-on-boot alone must never mean the installation is complete.
+if grep -Fq 'if ([/container/get $existing start-on-boot]) do={' install.rsc; then
+    exit 1
+fi
+# The recovery marker must cover removal of enroll, the boot switch and
+# every optional policy including usb-watch (which requires boot enabled).
+awk '
+    /\/file\/add name=\$finalizing / { begin=NR }
+    /\/file\/remove .*"enroll"/ { enroll=NR }
+    /\/container\/set .*start-on-boot=yes/ && !boot { boot=NR }
+    /\$persist \$drive \$net/ { persist=NR }
+    /\/file\/remove .*name=\$finalizing/ { done=NR }
+    END { exit !(begin > 0 && begin < enroll && enroll < boot && boot < persist && persist < done) }
+' install.rsc
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export PATH="$tmp:$PATH"

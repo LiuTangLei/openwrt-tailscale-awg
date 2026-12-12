@@ -37,9 +37,13 @@ You can also [build locally](MANUAL.md#local-build).
 3. Review the summary, type `INSTALL` and open the private sign-in link.
    Keep the terminal open. If the exit has its own allowlist, authorize the
    new node there. Setup checks the peer, tunnel routes and DNS before changing
-   LAN routing. Login and exit failures can be retried with the same line and
-   `RESUME`. The wizard also rolls back its optional rules after a
-   final setup error and preserves the node identity for `RESUME`.
+   LAN routing. Before finalizing, the wizard writes a persistent
+   `state/finalizing` marker. Rerunning the same line after any interruption
+   never assumes success: a completed install prints status, while an
+   incomplete or interrupted attempt requires `RESUME`. Resume keeps the node
+   identity, removes only this wizard's optional LAN, subnet and WebFig rules,
+   and applies them again without duplicates. The USB container, saved identity
+   and ordinary WAN access are kept.
 4. If you chose to advertise the LAN, approve the subnet in Tailscale Machines
    and restrict access with tailnet policy. Clients must accept subnet routes.
    Check the public IP from a LAN client and compare it with the exit node.
@@ -99,7 +103,9 @@ A peer ping alone cannot verify exit forwarding.
 ## Diagnostics and rollback
 
 Rerunning the line on a completed installation prints status without
-reinstalling or upgrading the client. Use `/ctl peers` and `/ctl check` in the container shell. Check
+reinstalling or upgrading the client. If `state/finalizing` remains, setup did
+not finish; rerun and type `RESUME` instead of editing or deleting state files.
+Use `/ctl peers` and `/ctl check` in the container shell. Check
 free RAM, available USB space and the exit firewall if setup stops. Never
 share login URLs, node state, keys or profile JSON.
 
@@ -164,6 +170,8 @@ packages listed in the [Dockerfile](Dockerfile). The client is built from
 with Go 1.27.4, `GOARM=7`, the feature list in `build.py`, and published
 WireGuard v0.0.37, QUIC v0.66.0-quic.1 and uTLS v1.8.3-quic.1 dependencies.
 Run the shell tests in an offline disposable container from this directory.
+They also statically check the installer's finalization markers and never
+execute the RouterOS wizard.
 
 ```sh
 docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,exec -v "$PWD:/src:ro" alpine:3.24 /bin/sh /src/test.sh

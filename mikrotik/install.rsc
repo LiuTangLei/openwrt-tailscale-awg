@@ -49,6 +49,14 @@
         :if ([:len $id]=0) do={:return ""}
         :return [:tostr [/file/get $id contents]]
     }
+    # Remove only optional rules created by this wizard attempt. The USB
+    # container, its identity and the ordinary WAN fallback are untouched.
+    :local cleanup do={
+        /ip/firewall/filter/remove [find where comment="TSRAM subnet" and chain=forward and in-interface=tsawg-veth]
+        /ip/firewall/filter/remove [find where comment="TSRAM WebFig" and chain=input and in-interface=tsawg-veth]
+        /ip/route/remove [find where comment="TSRAM WebFig" and gateway=172.18.24.2]
+        /container/envs/remove [find where list="tsram-env" and key~"^TS_WEBFIG_"]
+    }
     :local tailIP do={
         :local addr [:toip $1]
         :if ([:typeof $addr]!="ip" || [:tostr $addr]!=$1) do={:error "Use a single Tailscale IPv4 address"}
@@ -61,12 +69,6 @@
     :local existing [/container/find where name="tsawg-usb"]
     :if ([:len $existing]>0) do={
         :if ([/container/get $existing comment]!=$owner) do={:error "An existing USB installation was left untouched"}
-        :if ([/container/get $existing start-on-boot]) do={
-            :put "Already installed. No changes made."
-            /container/print without-paging proplist=name,interface,memory-current where name="tsawg-usb"
-            /ip/firewall/filter/print stats without-paging where comment~"^TSRAM LAN "
-            :return 0
-        }
     }
     :local disks [/disk/find where mounted=yes and fs="ext4" and slot~"^usb" and mount-read-only=no]
     :if ([:len $disks]=0) do={:error "Mount a writable USB ext4 disk first. Setup never formats disks."}
@@ -79,6 +81,18 @@
     :if ([:len $diskId]!=1 || !($drive~"^usb[0-9]+(-part[0-9]+)?\$") || [:tostr [/disk/get $diskId mount-point]]!=$drive) do={:error "Check USB slot and mount point"}
     :local path ($drive . "/tsawg")
     :local stateDir ($path . "/state/")
+    :local finalizing ($stateDir . "finalizing")
+    # A completed install has both markers cleared. Any marker means this
+    # wizard must finish or resume the attempt instead of reporting success.
+    :if ([:len $existing]>0) do={
+        :if ([:tostr [/container/get $existing root-dir]]!=("/" . $path . "/root")) do={:error "Check the original USB disk slot"}
+        :if ([/container/get $existing start-on-boot] && [:len [/file/find where name=$finalizing]]=0 && [:len [/file/find where name=($stateDir . "enroll")]]=0) do={
+            :put "Already installed. No changes made."
+            /container/print without-paging proplist=name,interface,memory-current where name="tsawg-usb"
+            /ip/firewall/filter/print stats without-paging where comment~"^TSRAM LAN "
+            :return 0
+        }
+    }
     :local br "bridge"
     :if ([:len [/interface/bridge/find where name=$br and disabled=no]]!=1) do={
         :set br [/terminal/ask prompt="LAN bridge name: "]
@@ -128,15 +142,24 @@
         :if ($doRoute="yes") do={:put "Tunnel failure blocks public IPv4. An absent drive allows direct WAN and DNS."}
         :if ([/terminal/ask prompt="Type INSTALL to continue: "]!="INSTALL") do={:put "Cancelled. No changes."; :return 0}
     } else={
-        :if ([:tostr [/container/get $nodeId root-dir]]!=("/" . $path . "/root") || [:len [/file/find where name=($stateDir . "enroll")]]!=1) do={:error "Check the incomplete installation and disk slot"}
         :local envGet do={:return [:tostr [/container/envs/get [find where list="tsram-env" and key=$1] value]]}
         :if ([$envGet "TS_LAN"]!=$net || [$envGet "TS_BRIDGE"]!=$br) do={:error "LAN changed. Review the existing setup."}
         :set doRoute [$envGet "TS_ROUTE"]
         :set advertise [$envGet "TS_ADVERTISE"]
         :set exitIP [$envGet "TS_EXIT"]
         :set admins [$envGet "TS_ADMINS"]
-        :put ("Pending installation on " . $drive . " for exit " . $exitIP . ", route LAN " . $doRoute . ", advertise " . $advertise . ", admins " . $admins)
+        :put ("Pending or interrupted installation on " . $drive . " for exit " . $exitIP . ", route LAN " . $doRoute . ", advertise " . $advertise . ", admins " . $admins)
         :if ([/terminal/ask prompt="Type RESUME to retry sign-in and verification: "]!="RESUME") do={:return 0}
+        # Re-arm the readiness marker first, then remove only this wizard's
+        # optional rules so finalization can be repeated without duplicates.
+        :if ([:len [/file/find where name=($stateDir . "enroll")]]=0) do={
+            /file/add name=($stateDir . "enroll") type=file contents="pending"
+        }
+        /container/set $nodeId start-on-boot=no
+        :if ([:len [/file/find where name=$finalizing]]>0) do={
+            :if ($doRoute="yes") do={$undo}
+            $cleanup
+        }
     }
     :if ($doRoute="yes") do={
         :if (![/system/device-mode/get scheduler] || [:len [/routing/table/find where name="to-tsram"]]>0 || [:len [/ip/firewall/address-list/find where list~"^TSRAM-"]]>0 || [:len [/system/scheduler/find where name="tsusb-watch"]]>0 || [:len [/system/script/find where name="tsusb-watch"]]>0) do={:error "Check scheduler and existing LAN policy"}
@@ -214,8 +237,12 @@
         :if (![/container/get $nodeId running]) do={:error "Setup stopped. Check the USB and memory, then rerun."}
     }
     :if (!$ready) do={:error "Setup timeout. LAN unchanged. Rerun to resume."}
-    # If finalization fails, restore the existing enrollment marker and remove
-    # only this attempt's optional rules so RESUME can verify the same identity.
+    # Persist the finalizing marker before the first irreversible step. A hard
+    # interruption from here on is distinguishable from a completed install.
+    # It is cleared only after every optional policy step has finished.
+    :if ([:len [/file/find where name=$finalizing]]=0) do={
+        /file/add name=$finalizing type=file contents="finalizing"
+    }
     :onerror setupError in={
         :if ([:len $admins]>0) do={
             /container/envs/add list=tsram-env key=TS_WEBFIG_NODE value=$nodeIP
@@ -226,7 +253,6 @@
         $waitStop $nodeId
         :if ([/file/get ($stateDir . "tailscaled.state") size]<500) do={:error "Check the saved Tailscale identity"}
         /file/remove [find where name=($stateDir . "enroll")]
-        /container/set $nodeId start-on-boot=yes
         :delay 2s
         :if ([/container/get $nodeId stopped]) do={/container/start $nodeId}
         $waitRun $nodeId
@@ -241,23 +267,25 @@
             :delay 1s
             :if ([:len [/ip/route/find where comment="TSRAM LAN exit" and active=yes]]!=1) do={:error "Inactive exit route"}
             /ip/firewall/address-list/add list=TSRAM-live address=$net dynamic=yes comment="TSRAM LAN enabled"
+            # usb-watch requires start-on-boot, but finalizing remains until it succeeds.
+            /container/set $nodeId start-on-boot=yes
             $persist $drive $net
             :put "LAN policy enabled. Check a new client connection on the exit node."
+        } else={
+            /container/set $nodeId start-on-boot=yes
         }
     } do={
         /container/set $nodeId start-on-boot=no
         :if ($doRoute="yes") do={$undo}
         :if ([/container/get $nodeId running]) do={/container/stop $nodeId}
         $waitStop $nodeId
-        /ip/firewall/filter/remove [find where comment="TSRAM subnet" and chain=forward and in-interface=tsawg-veth]
-        /ip/firewall/filter/remove [find where comment="TSRAM WebFig" and chain=input and in-interface=tsawg-veth]
-        /ip/route/remove [find where comment="TSRAM WebFig" and gateway=172.18.24.2]
-        /container/envs/remove [find where list="tsram-env" and key~"^TS_WEBFIG_"]
+        $cleanup
         :if ([:len [/file/find where name=($stateDir . "enroll")]]=0) do={
             /file/add name=($stateDir . "enroll") type=file contents="pending"
         }
         :error ("Setup incomplete. Optional rules rolled back; node state kept. Rerun and choose RESUME. " . $setupError)
     }
+    /file/remove [find where name=$finalizing]
     :if ([:len $admins]>0) do={:put ("WebFig for selected admins: http://" . $nodeIP . ":8080/")}
     :put ("Tailscale AWG installed on " . $drive . ". Run /ctl check in the container shell for diagnostics.")
 }
