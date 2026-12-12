@@ -12,7 +12,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("persistent", "temp", "binary")
 FUNCTIONS = (
-    "installed_packages", "ensure_dependencies", "switch_install", "switch_finish",
+    "installed_packages", "switch_registration", "switch_stop_service", "ensure_dependencies",
+    "switch_install", "switch_finish",
     "switch_remove_package", "download_verified", "binary_fetch_support_files",
     "check_tailscale_install_status", "validate_install_path",
     "persistent_install", "temp_install", "binary_install",
@@ -24,7 +25,11 @@ maybe_guard_install() { return 2; }
 sleep() { :; }
 df() {
     echo header
-    [ "$FAIL" = space ] && echo 'mock 1 1 0 100% /' || echo 'mock 65536 0 65536 0% /'
+    case "$FAIL $*" in
+        space*) echo 'mock 1 1 0 100% /' ;;
+        tight*custom) echo 'target 2049 2 2047 1% /' ;;
+        *) echo 'mock 65536 0 65536 0% /' ;;
+    esac
 }
 tailscale() { echo "cli $*" >> trace; echo '1.2.3'; }
 tailscale_stoper() { echo logout >> trace; exit 91; }
@@ -52,6 +57,7 @@ package_mock() {
     echo "pm $*" >> trace
     case "$*" in
         info|list-installed)
+            [ ! -f readback-error ] || return 1
             for name in libc kmod-tun ca-bundle tailscale; do
                 if [ "$name" = tailscale ]; then [ -f registered ] || continue; fi
                 if [ "$name" = kmod-tun ]; then [ "$FAIL" != deps ] || continue; fi
@@ -61,6 +67,7 @@ package_mock() {
         *--simulate*|*--noaction*) [ "$FAIL" != dryrun ] ;;
         update) return 1 ;;
         remove*|del*)
+            [ "$FAIL" != remove-blocked ] && [ "$FAIL" != cleanup-blocked ] || return 1
             rm -f registered usr/sbin/tailscale usr/sbin/tailscaled etc/init.d/tailscale \
                 etc/config/tailscale etc/tailscale/tailscaled.state
             [ "$FAIL" != package ] || [ "$SOURCE" != persistent ] ;;
@@ -82,7 +89,7 @@ TAILSCALE_URL=mock
 DEVICE_TARGET=test
 TAILSCALE_FILE_SIZE=1
 TAILSCALE_FILE=tailscale-1.2.3-r1
-CUSTOM_INSTALL_PATH="$SANDBOX/custom"
+CUSTOM_INSTALL_PATH="$SANDBOX/$BINARY_TARGET"
 TMP_TAILSCALE='#!/bin/sh'
 TMP_TAILSCALED='#!/bin/sh
 # /tmp/tailscaled'
@@ -101,10 +108,18 @@ case "$1" in
     disable) rm -f enabled ;;
     stop)
         [ "$FAIL" = timeout ] && exit 0
+        if [ VERSION = new ] && [ "$FAIL" = stuck ]; then exit 1; fi
         rm -f running
         [ "$FAIL" != stop ] ;;
     start)
-        if [ VERSION = new ] && [ "$FAIL" = start ]; then exit 1; fi
+        if [ VERSION = new ]; then
+            case "$FAIL" in
+                start|registration-read|cleanup-blocked) exit 1 ;;
+                stuck) echo VERSION > running; exit 1 ;;
+            esac
+        elif [ "$FAIL" = registration-read ]; then
+            touch readback-error
+        fi
         echo VERSION > running ;;
 esac
 '''
@@ -119,10 +134,12 @@ def extract(script):
     return "\n".join(parts) + "\n" + MOCKS
 
 
-def snapshot(root):
+def snapshot(root, backup=None):
     result = {}
     for folder in ("etc", "usr", "tmp", "custom"):
         for p in (root / folder).rglob("*"):
+            if backup in p.parents:
+                continue
             if p.is_symlink():
                 result[p.relative_to(root)] = os.readlink(p)
             elif p.is_file():
@@ -131,9 +148,10 @@ def snapshot(root):
 
 
 class ModeSwitch(unittest.TestCase):
-    def run_case(self, code, manager, src, dest, fail):
+    def run_case(self, code, manager, src, dest, fail, binary_target="custom"):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
+            tmp = str(root)
             # Redirect every installer path, including paths embedded in heredocs,
             # init scripts, sed expressions, and fragments of snapshot paths.
             def isolate(text):
@@ -154,6 +172,10 @@ class ModeSwitch(unittest.TestCase):
             put("running", "old\n")
             put("enabled", "")
             sbin = root / "usr/sbin"
+            if binary_target.startswith("alias-"):
+                (root / binary_target).symlink_to(sbin if binary_target == "alias-sbin" else root / "tmp")
+            if fail == "tight":
+                put("custom/tailscaled", "x" * 2048)
             if src == "temp":
                 put("tmp/tailscaled", "old daemon")
                 (root / "tmp/tailscale").symlink_to("tailscaled")
@@ -175,9 +197,11 @@ class ModeSwitch(unittest.TestCase):
                 (sbin / "tailscale").symlink_to("tailscaled")
 
             before = snapshot(root)
+            was_registered = (root / "registered").exists()
             digest = hashlib.sha256(b"new\n").hexdigest()
             env = dict(PATH="/bin:/usr/bin:/sbin:/usr/sbin", SANDBOX=tmp, PACKAGE_MANAGER=manager,
-                       SOURCE=src, DEST=dest, FAIL=fail, DIGEST="0" * 64 if fail == "checksum" else digest,
+                       SOURCE=src, DEST=dest, FAIL=fail, BINARY_TARGET=binary_target,
+                       DIGEST="0" * 64 if fail == "checksum" else digest,
                        TS_FROM_MODE="true" if manager == "apk" else "false",
                        CONFIRM="" if manager == "apk" else "true")
             p = subprocess.run(["sh", "-c", isolate(code), f"{tmp}/installer"], cwd=tmp,
@@ -189,27 +213,71 @@ class ModeSwitch(unittest.TestCase):
             self.assertTrue((root / "enabled").exists(), detail)
             self.assertEqual((root / "etc/config/tailscale").read_text(), "my custom settings")
             self.assertEqual((root / "etc/tailscale/tailscaled.state").read_text(), "old identity")
-            self.assertEqual((root / "running").read_text().strip(), "old" if fail else "new", detail)
-            self.assertFalse(list(root.rglob("*tailscale-switch.*")), detail)
+            self.assertEqual((root / "running").read_text().strip(), "old" if fail and fail != "stuck" else "new", detail)
+            registered = (root / "registered").exists()
+            backups = list(root.rglob("*tailscale-switch.*"))
+            backup = None
+            registration_lost = src == "persistent" and fail in ("package", "start")
+            if registration_lost or fail in ("registration-read", "cleanup-blocked", "stuck"):
+                self.assertEqual(len(backups), 1, detail)
+                backup = backups[0]
+                self.assertIn(str(backup), p.stdout)
+                self.assertRegex(p.stdout, "回滚未完成|Incomplete rollback")
+                state = backup / "old" / str(root).lstrip("/") / "etc/tailscale/tailscaled.state"
+                self.assertEqual(state.read_text(), "old identity")
+                if fail == "stuck":
+                    self.assertRegex(p.stdout, "新服务进程未退出|new daemon is still running")
+                else:
+                    self.assertRegex(p.stdout, "包登记|package registration")
+            else:
+                self.assertFalse(backups, detail)
+                self.assertNotRegex(p.stdout, "回滚未完成|Incomplete rollback")
             if src == "binary":
                 self.assertEqual((root / "custom/old other/tailscaled").read_text(), "unrelated")
             if fail:
-                self.assertEqual(snapshot(root), before, detail)
-            if fail in ("offline", "checksum", "init", "space", "deps", "dryrun", "backup"):
+                self.assertEqual(snapshot(root, backup), before, detail)
+                if registration_lost or fail == "cleanup-blocked":
+                    self.assertNotEqual(registered, was_registered, detail)
+                else:
+                    self.assertEqual(registered, was_registered, detail)
+            if fail in ("offline", "checksum", "init", "space", "deps", "dryrun", "backup", "tight"):
                 self.assertNotIn("old stop", trace, detail)
+                if fail == "tight":
+                    self.assertRegex(p.stdout, "切换模式时不能使用紧凑替换|Tight replacement is unavailable")
+                    self.assertNotRegex(p.stdout, "将使用紧凑替换|Using the tight replacement")
+                    self.assertNotIn("wget", trace)
                 if fail in ("offline", "checksum"):
                     self.assertEqual(trace.count("wget "), 3 if fail == "offline" else 6, detail)
             else:
                 self.assertIn("old stop", trace, detail)
                 self.assertNotIn("wget", trace.split("old stop", 1)[1], detail)
-                if fail == "timeout":
+                if fail in ("timeout", "stuck"):
                     self.assertNotIn("old start", trace, detail)
+                    if fail == "stuck":
+                        self.assertIn("new stop", trace, detail)
                 elif fail:
                     self.assertEqual(trace.count("old start"), 1, detail)
                 else:
-                    self.assertEqual((root / "registered").exists(), dest == "persistent")
+                    self.assertEqual(registered, dest == "persistent")
+                    if dest == "binary":
+                        canonical = (root / binary_target).resolve()
+                        self.assertEqual((sbin / ".tailscale_install_mode").read_text().strip(), f"binary:{canonical}")
                     if src == "binary":
                         self.assertFalse((root / "custom/old */tailscaled").exists())
+
+    def test_rollback_and_targets(self):
+        for script, manager in itertools.product(("install.sh", "install_en.sh"), ("opkg", "apk")):
+            code = extract(script)
+            for src, dest, fail in (("persistent", "temp", "remove-blocked"),
+                                    ("temp", "persistent", "cleanup-blocked"),
+                                    ("temp", "binary", "registration-read"),
+                                    ("temp", "binary", "stuck"),
+                                    ("persistent", "binary", "tight")):
+                with self.subTest(script=script, manager=manager, fail=fail):
+                    self.run_case(code, manager, src, dest, fail)
+            for target in ("usr/sbin/.", "alias-sbin", "alias-tmp"):
+                with self.subTest(script=script, manager=manager, target=target):
+                    self.run_case(code, manager, "temp", "binary", "", target)
 
     def test_stop_errors(self):
         for script in ("install.sh", "install_en.sh"):

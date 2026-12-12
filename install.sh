@@ -774,6 +774,25 @@ installed_packages() {
     esac
 }
 
+switch_registration() {
+    local packages
+    packages=$(installed_packages) && [ -n "$packages" ] || return 1
+    printf '%s\n' "$packages" | awk '$1 == "tailscale"'
+}
+
+switch_stop_service() {
+    local i rc=0
+    if [ -x /etc/init.d/tailscale ]; then
+        /etc/init.d/tailscale stop || rc=1
+    fi
+    for i in 1 2 3 4 5; do
+        pidof tailscaled >/dev/null 2>&1 || return "$rc"
+        sleep 1
+    done
+    pidof tailscaled >/dev/null 2>&1 && return 1
+    return "$rc"
+}
+
 ensure_dependencies() {
     local packages pkg attempt ready
     for attempt in 1 2 3 4; do
@@ -798,12 +817,16 @@ ensure_dependencies() {
 switch_install() (
     mode="$1"
     target=${2%/}
+    if [ "$target" -ef /usr/sbin ]; then
+        target=/usr/sbin
+    elif [ "$target" -ef /tmp ]; then
+        target=/tmp
+    fi
     work=$(mktemp -d /tmp/tailscale-switch.XXXXXX) || exit 1
     staged=""
     changed=false
     running=false
     enabled=false
-    registered=false
     trap 'switch_finish' EXIT
     trap 'exit 130' INT TERM HUP
 
@@ -844,21 +867,22 @@ switch_install() (
             cp "$0" "$work/install.sh" || exit 1
             files="$files /usr/sbin/install.sh"
         elif [ "$target" != /usr/sbin ]; then
-            bins="$bins $target/tailscale $target/tailscaled"
+            if [ "$target" != /tmp ]; then
+                bins="$bins $target/tailscale $target/tailscaled"
+            fi
             sed "s|/usr/sbin/tailscaled|$target/tailscaled|g" "$work/etc/init.d/tailscale" > "$work/init" &&
                 mv -f "$work/init" "$work/etc/init.d/tailscale" || exit 1
         fi
     fi
 
     ensure_dependencies || { echo "[ERROR]: 依赖检查失败"; exit 1; }
-    packages=$(installed_packages) || exit 1
-    echo "$packages" | grep -Eq '^tailscale( |$)' && registered=true
+    previous_registration=$(switch_registration) || exit 1
     if [ "$mode" = persistent ]; then
         case "$PACKAGE_MANAGER" in
             opkg) opkg --noaction install --force-reinstall "$package" ;;
             apk) apk add --simulate --force-reinstall --allow-untrusted --force-overwrite "$package" ;;
         esac || exit 1
-    elif $registered; then
+    elif [ -n "$previous_registration" ]; then
         case "$PACKAGE_MANAGER" in
             opkg) opkg --noaction remove tailscale ;;
             apk) apk del --simulate tailscale ;;
@@ -876,16 +900,11 @@ switch_install() (
     /etc/init.d/tailscale enabled >/dev/null 2>&1 && enabled=true
     if pidof tailscaled >/dev/null 2>&1; then
         running=true
-        /etc/init.d/tailscale stop || exit 1
-        for i in 1 2 3 4 5; do
-            pidof tailscaled >/dev/null 2>&1 || break
-            sleep 1
-        done
-        pidof tailscaled >/dev/null 2>&1 && exit 1
+        switch_stop_service || exit 1
     fi
 
     changed=true
-    if [ "$mode" != persistent ] && $registered; then
+    if [ "$mode" != persistent ] && [ -n "$previous_registration" ]; then
         switch_remove_package || exit 1
     fi
     rm -f $bins || exit 1
@@ -947,23 +966,31 @@ switch_install() (
 )
 
 switch_remove_package() {
+    local registration
     case "$PACKAGE_MANAGER" in
         opkg) opkg remove tailscale ;;
         apk) apk del tailscale ;;
     esac || return 1
-    packages=$(installed_packages) || return 1
-    ! echo "$packages" | grep -Eq '^tailscale( |$)'
+    registration=$(switch_registration) && [ -z "$registration" ]
 }
 
 switch_finish() {
-    local rc=$? file failed=false
+    local rc=$? file failed=false registration
     trap '' INT TERM HUP
     [ -z "$staged" ] || rm -rf "$staged"
     if $changed; then
         echo "[WARNING]: 正在恢复原安装"
-        [ ! -x /etc/init.d/tailscale ] || /etc/init.d/tailscale stop 2>/dev/null
-        if [ "$mode" = persistent ] && ! $registered && installed_packages | grep -Eq '^tailscale( |$)'; then
-            switch_remove_package || failed=true
+        if ! switch_stop_service && pidof tailscaled >/dev/null 2>&1; then
+            echo "[ERROR]: 回滚时新服务进程未退出"
+            failed=true
+        fi
+        if [ "$mode" = persistent ] && [ -z "$previous_registration" ]; then
+            if ! registration=$(switch_registration); then
+                echo "[ERROR]: 无法核实 $PACKAGE_MANAGER 中的 tailscale 包登记"
+                failed=true
+            elif [ -n "$registration" ]; then
+                switch_remove_package || failed=true
+            fi
         fi
         rm -f $files || failed=true
         for file in $files; do
@@ -981,6 +1008,15 @@ switch_finish() {
         /etc/init.d/tailscale start || failed=true
         sleep 2
         pidof tailscaled >/dev/null 2>&1 || failed=true
+    fi
+    if $changed; then
+        if ! registration=$(switch_registration); then
+            echo "[ERROR]: 无法核实 $PACKAGE_MANAGER 中的 tailscale 包登记"
+            failed=true
+        elif [ "$registration" != "$previous_registration" ]; then
+            echo "[ERROR]: $PACKAGE_MANAGER 中的 tailscale 包登记未恢复到切换前的状态"
+            failed=true
+        fi
     fi
     if $failed; then
         echo "[ERROR]: 回滚未完成，保留备份于 $work"
@@ -1697,7 +1733,7 @@ binary_install() {
         echo "│ 二进制安装模式将直接下载 tailscaled 可执行文件到指定路径"
         if [ -n "$CUSTOM_INSTALL_PATH" ]; then
             echo "│ 安装路径: ${install_path}"
-            echo "│ 请确保该路径所在设备有足够空间(至少 ${TAILSCALE_FILE_SIZE}M; 不足时将自动使用紧凑替换)"
+            echo "│ 请确保该路径所在设备有足够空间(至少 ${TAILSCALE_FILE_SIZE}M; 仅同模式更新支持紧凑替换)"
         fi
         echo "│ 此模式不使用 opkg/apk 包管理器进行安装"
         echo "│ 但仍会尝试通过包管理器安装依赖库"
@@ -1736,6 +1772,10 @@ binary_install() {
     if [ -n "$target_avail" ] && [ "$target_avail" -lt "$((need_kb + 1024))" ] 2>/dev/null; then
         echo "[WARNING]: 目标路径 ${install_path} 可用空间不足 (需要约 ${TAILSCALE_FILE_SIZE}M 用于下载新文件)"
         echo "[WARNING]: 当前可用: $((target_avail / 1024))M"
+        if [ "$confirm2binary_install" = true ] || [ "${TS_FROM_MODE:-false}" = true ]; then
+            echo "[ERROR]: 切换模式时不能使用紧凑替换，请释放空间后重试"
+            exit 1
+        fi
         local target_dev tmp_dev tmp_avail
         target_dev=$(df -Pk "${install_path}" 2>/dev/null | awk 'NR==2 {print $1}')
         tmp_dev=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print $1}')
