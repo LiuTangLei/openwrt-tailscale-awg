@@ -18,18 +18,16 @@ CGO disabled into `asus/out/testcontrol`. Build the startup-failure fixture:
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-  -ldflags '-s -w -X main.core=a32d18362c987e5007eab9f76c69118947a7b047' \
+  -ldflags "-s -w -X main.core=$(sed -n 's/^PKG_COMMIT:=//p' package/tailscale/Makefile)" \
   -o asus/out/stalled-daemon asus/tests/stalled-daemon.go
 ```
 
 Set `TEST_SHELL=/usr/bin/dash` for the second shell round (Alpine's path).
-Set `TS_ASUS_BASELINE_BUNDLE` to the 1.104.6 ARM64 gzip fixture for the actual
-cross-core update/rollback case. This baseline is test data, never uploaded as
-a 1.104.7 asset. Without it that single test is explicitly skipped.
-
-Set `TS_ASUS_PREVIOUS_RELEASE_DIR` to a read-only fixture directory with the
-published `v1.104.7` manager, ARM64 gzip and manifest to exercise the bootstrap
-upgrade and rollback across the real release boundary.
+Set `TS_ASUS_PREVIOUS_RELEASE_DIR` to a read-only directory containing the
+previously published manager, ARM64 gzip and manifest from the same release.
+For `v1.106.4-r2`, use the `v1.106.4-r1` assets. This runs both the failed
+activation and bootstrap upgrade tests, verifying the running commit even
+when the base version is unchanged. Without this fixture both tests skip.
 
 Contracts covered: offline boot from persistent gzip, real TUN daemon startup,
 identity preservation, two release slots, corrupt manifest/payload rejection,

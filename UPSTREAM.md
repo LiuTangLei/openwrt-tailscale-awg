@@ -16,7 +16,7 @@ pins, feed signing, build verification and release checks are unchanged.
 The documentation site, optional buildroot helpers and development containers
 are outside this integration. After this port, upstream 1.104.7 was merged
 separately: Go 1.27.4 and the API proxy identity fix. The next router release is
-prepared against the qualified core tag v1.106.4-r2; its commit and archive hash
+prepared against the qualified core tag v1.106.4-r3; its commit and archive hash
 are resolved only after that tag is public. Transport pins for the prepared
-release are WireGuard v0.0.37, QUIC v0.66.0-quic.1 and uTLS v1.8.3-quic.1.
+release are WireGuard v0.0.39, QUIC v0.66.0-quic.2 and uTLS v1.8.3-quic.2.
 Application and dependency tags are independent.

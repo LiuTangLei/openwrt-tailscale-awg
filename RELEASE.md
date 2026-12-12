@@ -1,34 +1,30 @@
-# Router release activation for Tailscale 1.106.4-r2
+# Router release activation for Tailscale 1.106.4-r3
 
-Status: core `v1.106.4-r2` and MikroTik `mikrotik-v1.106.4-r2` are public.
-The router package source and ASUS pins are resolved. OpenWrt/ASUS
-`v1.106.4-r1` publication is gated on all SDK artifacts and the exact
-qualified ASUS payloads, not just a source version.
+This plan targets the public core tag below. Check the repository's release
+list before staging. Publication requires all 33 SDK targets and both ASUS
+payloads to pass their checks. MikroTik has an independent non-Latest release.
 
 ## Release identity
 
 | Item | Value |
 | --- | --- |
-| Qualified core tag | `v1.106.4-r2` |
+| Qualified core tag | `v1.106.4-r3` |
 | `PKG_VERSION` | `1.106.4` |
-| `PKG_RELEASE` | `1` |
-| OpenWrt/ASUS release tag (Latest) | `v1.106.4-r1` |
-| MikroTik release tag (non-Latest) | `mikrotik-v1.106.4-r2` |
-| MikroTik download tag | `mikrotik-v1.106.4-r2-files` |
+| `PKG_RELEASE` | `2` |
+| OpenWrt/ASUS release tag (Latest) | `v1.106.4-r2` |
+| MikroTik release tag (non-Latest) | `mikrotik-v1.106.4-r3` |
+| MikroTik download tag | `mikrotik-v1.106.4-r3-files` |
 
-`PKG_RELEASE=1` is intentional. No `v1.106.4` router package release or tag
-exists, and `1.106.4-r1` is newer than the last published package
-`v1.104.7-r1`. The OpenWrt package version is independent of the core `-r2`
-source revision. If a `v1.106.4-r1` router release appears before activation,
-bump `PKG_RELEASE` to `2` and use `v1.106.4-r2` for the router tag instead of
-reusing the existing immutable assets.
+The published package `v1.106.4-r1` uses core `v1.106.4-r2`. This revision
+increments `PKG_RELEASE` to 2 so existing package managers see an upgrade.
+The core and MikroTik advance to r3. Leave all previous tags intact.
 
 ## Preconditions
 
 ```sh
-CORE_TAG=v1.106.4-r2
-ROUTER_TAG=v1.106.4-r1
-MIKROTIK_TAG=mikrotik-v1.106.4-r2
+CORE_TAG=v1.106.4-r3
+ROUTER_TAG=v1.106.4-r2
+MIKROTIK_TAG=mikrotik-v1.106.4-r3
 
 # The qualified core tag must be public, annotated or lightweight, and stable.
 git ls-remote --tags https://github.com/LiuTangLei/tailscale.git \
@@ -57,27 +53,28 @@ Expected changes:
 
 - `package/tailscale/Makefile`: `PKG_COMMIT`, `PKG_HASH`,
   `PKG_WIREGUARD_VERSION`, `PKG_QUIC_VERSION`, `PKG_UTLS_VERSION`.
-- `mikrotik/build.py`: `VERSION="1.106.4-r2"`, `REV=<commit>`.
-- `version`: `UPSTREAM_COMMIT` and `VERSION: v1.106.4-r2`.
+- `mikrotik/build.py`: `VERSION="1.106.4-r3"`, `REV=<commit>`.
+- `version`: `UPSTREAM_COMMIT` and `VERSION: v1.106.4-r3`.
 
 The version check and build prepare step fail closed while any pin is
 `PENDING`; the scheduled check reports `activation-pending` without building.
 
 ## 2. Build and pin the ASUS bootstrap for the same release
 
-Use a clean checkout at the qualified commit and Go 1.27.4. `release.py` builds
+Use a clean checkout of the qualified tag with Go 1.27.4. To keep Git
+history from changing the payload, the build disables automatic VCS stamping.
+It checks HEAD and embeds the pinned commit explicitly. `release.py` builds
 both architectures, computes both manifest content hashes, rewrites the manager
 and installer pins once, and writes the asset set. It refuses to finish unless
 both payloads match `CGO_ENABLED=0`, the target architecture, Go 1.27.4, the
 transport versions and the embedded commit.
 
 ```sh
-rm -rf /tmp/tailscale-core-r2
 git clone --depth=1 --branch "$CORE_TAG" \
-  https://github.com/LiuTangLei/tailscale.git /tmp/tailscale-core-r2
-test -z "$(git -C /tmp/tailscale-core-r2 status --porcelain)"
+  https://github.com/LiuTangLei/tailscale.git /tmp/tailscale-core-r3
+test -z "$(git -C /tmp/tailscale-core-r3 status --porcelain)"
 
-python3 asus/release.py --source /tmp/tailscale-core-r2 \
+python3 asus/release.py --source /tmp/tailscale-core-r3 \
   --release "$ROUTER_TAG" --output asus/out \
   --go /path/to/go1.27.4 --jobs 4 --refresh-pins
 
@@ -92,9 +89,9 @@ payload forward from an older Latest release.
 
 ## 3. Build the MikroTik wizard and update its documented command
 
-The release workflow builds and tests the portable payload. Run it once with
-publishing disabled, then copy the generated one-line command from the job
-summary (or run the same commands locally with Go 1.27.4 and Docker Buildx):
+Build and retain one set of six files with Go 1.27.4 and Docker Buildx.
+The wizard includes the boot archive digest, which can change on a rebuild.
+A workflow run with publishing disabled also produces a complete asset set.
 
 ```sh
 gh workflow run build-mikrotik.yml --ref <activation-ref> -f publish=false
@@ -106,10 +103,9 @@ python3 release.py LiuTangLei/openwrt-tailscale-awg "$MIKROTIK_TAG"
 cd ..
 ```
 
-Replace the `PENDING_MIKROTIK_SHA512` marker in `mikrotik/README.md` with the
-printed SHA-512. The URL already points at
-`refs/tags/mikrotik-v1.106.4-r2-files/install.rsc`. Then require the documented
-command to match the built wizard:
+Copy the generated one-line command, including the new
+`refs/tags/mikrotik-v1.106.4-r3-files/install.rsc` URL and SHA-512,
+into `mikrotik/README.md`. Check it against the exact wizard being released.
 
 ```sh
 python3 .github/scripts/verify_mikrotik_command.py \
@@ -154,8 +150,10 @@ prerequisite.
 
 ```sh
 git add package/tailscale/Makefile version mikrotik/build.py \
-  asus/tailscale-asus asus/install.sh mikrotik/README.md
-git commit -m "Release router packages for Tailscale 1.106.4-r2"
+  asus/tailscale-asus asus/install.sh asus/README.md mikrotik/README.md \
+  mikrotik/MANUAL.md mikrotik/PROVENANCE.md RELEASE.md UPSTREAM.md \
+  .github/workflows/build-{asus,mikrotik,tailscale}.yml .github/scripts/test_release_metadata.py
+git commit -m "Release router packages for Tailscale 1.106.4-r3"
 ```
 
 Do not commit `asus/out`, `mikrotik/out`, credentials or any router state.
@@ -174,9 +172,10 @@ gh workflow run build-tailscale.yml --ref <activation-ref> \
 gh run list --workflow build-tailscale.yml --limit 1
 ```
 
-If the build fails before publication, fix and rerun. If the tag or release
-was already created, do not force it: bump `PKG_RELEASE`, rerun the activation
-steps, and publish a new tag.
+For a failed SDK job, fix the cause and rerun it. A complete SDK matrix
+can be reused for the same source as described under recovery below.
+After a normal publish, verify Latest and the feed before fast-forwarding
+main to the release commit. Never replace an existing version.
 
 ## 7. Publish MikroTik as a separate non-Latest release
 
@@ -186,22 +185,24 @@ gh run list --workflow build-mikrotik.yml --limit 1
 ```
 
 The job rebuilds and tests the payload, verifies the documented command, pushes
-only `mikrotik-v1.106.4-r2` and `mikrotik-v1.106.4-r2-files`, creates a draft,
+only `mikrotik-v1.106.4-r3` and `mikrotik-v1.106.4-r3-files`, creates a draft,
 verifies all six asset digests, and publishes with `make_latest=false`.
-Existing r1 tags and assets remain untouched.
+For locally qualified assets, follow the `--stage-files` procedure in
+[mikrotik/README.md](mikrotik/README.md#build-and-test) instead. Compare
+each file with the staged tag and the uploaded draft before publishing the
+draft with `make_latest=false`. Keep the previous r1 and r2 tags intact.
 
 ## 8. Verify the publication boundary
 
 ```sh
 gh api repos/LiuTangLei/openwrt-tailscale-awg/releases/latest --jq '.tag_name'
-gh release view v1.106.4-r1 --json isLatest,isDraft,isPrerelease,assets
-gh release view mikrotik-v1.106.4-r2 --json isLatest,isDraft,isPrerelease,assets
+gh release view v1.106.4-r2 --json isDraft,isPrerelease,assets
+gh release view mikrotik-v1.106.4-r3 --json isDraft,isPrerelease,assets
 ```
 
-Expected: Latest is `v1.106.4-r1`; the MikroTik release has
-`isLatest=false`; `v1.106.4-r1` contains both IPK/APK packages and the ASUS
-bootstrap, manager, two gzip payloads and two manifests; the feed branch's
-"Current release" is `v1.106.4-r1`.
+Latest must remain `v1.106.4-r2` after both releases. Expect 63 IPK/APK
+packages and 11 ASUS assets, including both manifests and payloads.
+Check that the feed branch lists `v1.106.4-r2` as its current release.
 
 ## Recovery after an ASUS reproducibility mismatch
 

@@ -2,8 +2,8 @@
 
 This is a separate static build of the same AWG/QUIC fork core as OpenWrt.
 It does not install an OpenWrt package, change firmware, resize JFFS, or
-replace Entware's Tailscale package. Core: **v1.106.4-r2**, QUIC
-**v0.66.0-quic.1**, BBRv3/pacing retained. Peer Relay and Taildrop remain.
+replace Entware's Tailscale package. Core: **v1.106.4-r3**, QUIC
+**v0.66.0-quic.2**, BBRv3/pacing retained. Peer Relay and Taildrop remain.
 Only self-update/appliance management are excluded; updates use this manager.
 Payload and hook checksums use `sha256sum`, or the firmware's OpenSSL SHA-256
 implementation when that BusyBox applet is absent (as on ET8 Gnuton).
@@ -87,7 +87,7 @@ explicitly (replace TAG; from `v1.106.4-r1`, add `--mirror https://<mirror>`
 if GitHub is slow):
 
 ```sh
-TAG=v1.106.4-r1
+TAG=v1.106.4-r2
 curl -fsSL "https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/download/$TAG/tailscale-asus" -o /tmp/tailscale-asus
 /bin/sh /tmp/tailscale-asus install --release "$TAG" --platform auto
 /jffs/addons/tailscale-awg/tailscale-asus status
@@ -146,27 +146,28 @@ identity. Firmware updates may remove a stock fwtool hook; check that startup
 support remains after a firmware upgrade. Application reboot/traffic acceptance
 is recorded separately from compilation and hook tests.
 
-Run the `v1.106.4-r1` installer to upgrade an existing installation.
+Run the `v1.106.4-r2` installer to upgrade an existing installation.
 It installs into a new slot, retains the node identity and keeps the previous
 version available for rollback.
 
 The v1.104.7 build was tested on stock ET12 and ET8 Gnuton Merlin, including
-AWG/QUIC data transfer and service recovery. The v1.106.4-r2 payload has local
-build, checksum and offline container coverage; physical router validation for
-this revision is still pending. IPv6 follows the firmware's existing setting.
+AWG/QUIC data transfer and service recovery. This release requires a local build, checksum
+verification and isolated container tests. Physical router validation for
+v1.106.4-r3 is still pending. IPv6 follows the firmware's existing setting.
 Other models meeting the requirements above are welcome; report problems in Issues.
 
 ## Build
 
 ```sh
-# Activation only: build both architectures and rewrite the reviewed pins.
-python3 asus/release.py --source /path/to/clean-core --release v1.106.4-r1 \
+# Start from the clean, qualified core revision.
+git clone --depth=1 --branch v1.106.4-r3 https://github.com/LiuTangLei/tailscale.git /tmp/core-r3
+python3 asus/release.py --source /tmp/core-r3 --release v1.106.4-r2 \
   --output asus/out --go /path/to/go1.27.4 --refresh-pins
 # CI / a committed release rebuilds and verifies the same pins without --refresh-pins.
 ```
 
 Package revisions reuse the published core gzip byte for byte. For a new core,
-`--source` builds from the qualified clean commit with CGO disabled. The builder
+`--source` builds from the qualified clean checkout with CGO disabled. The builder
 checks the binary's dependency identities and commit in both cases. The
 `build-tailscale` workflow builds ASUS assets in the same release as the
 OpenWrt packages; `build-asus.yml` is an artifact-only rehearsal.

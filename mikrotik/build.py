@@ -10,10 +10,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 SOURCE = "https://github.com/LiuTangLei/tailscale.git"
-# Resolved from the public v1.106.4-r2 tag by
+# Resolved from the public core tag by
 # .github/scripts/resolve_core_source.py before the release build.
-VERSION = "1.106.4-r2"
-REV = "6a92d912187db86174593fdd944a589fda4b1f3a"
+VERSION = "1.106.4-r3"
+REV = "2e4922239a11e615c33896c3d2df609cd5b3ca81"
 KEEP = set("""
     bakedroots dns health ipnbus nattraversal osrouter peerapiclient
     udptransport unixsocketidentity useexitnode useroutes tailnetlock portmapper

@@ -262,6 +262,10 @@ def main(run_id, release_id):
         tmp = Path(temp)
         sdk = tmp / "sdk"
         run("gh", "run", "download", run_id, "-R", REPO, "-D", str(sdk), capture=False)
+        # Successful ASUS jobs upload a separate artifact. The release
+        # assets are independently verified below, and only SDKs go to feed.
+        if (sdk / "asus").is_dir():
+            (sdk / "asus").rename(tmp / "asus-build")
         packages = validate_sdk(sdk, arches, package, makefile)
         asus = tmp / "asus"
         asus.mkdir()

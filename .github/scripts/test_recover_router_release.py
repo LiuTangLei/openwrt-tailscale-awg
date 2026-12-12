@@ -180,6 +180,8 @@ class RecoveryGateTests(unittest.TestCase):
                     if args[:3] == ("gh", "run", "view"):
                         return json.dumps(dict(self.run, headSha=self.head, createdAt="2026-12-12",
                                                workflowName="Smaller Tailscale-AWG Build Pipeline"))
+                    if args[:3] == ("gh", "run", "download"):
+                        (Path(args[args.index("-D") + 1]) / "asus").mkdir(parents=True)
                     if args[:2] == ("git", "rev-parse"):
                         return self.head if args[2] == "HEAD" or state["main"] else "b" * 40
                     if args[:2] == ("git", "push"):
@@ -187,7 +189,8 @@ class RecoveryGateTests(unittest.TestCase):
                     self.assertNotEqual(args[:2], ("gh", "release"))
                     return ""
 
-                def feed(*args):
+                def feed(artifacts, *args):
+                    self.assertFalse((artifacts / "asus").exists())
                     if not state["feed"]:
                         push("feed")
 

@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--source", type=Path, required=True,
                         help="clean checkout of the qualified core commit")
     parser.add_argument("--release", required=True,
-                        help="router package release tag, for example v1.106.4-r1")
+                        help="router package release tag, for example v1.106.4-r2")
     parser.add_argument("--output", type=Path, default=ROOT / "out")
     parser.add_argument("--go", default="go")
     parser.add_argument("--jobs", type=int, default=2)

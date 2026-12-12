@@ -6,7 +6,7 @@ on:
       release:
         description: Router package release tag; the qualified core is pinned in package/tailscale/Makefile
         required: true
-        default: v1.106.4-r1
+        default: v1.106.4-r2
 
 permissions:
   contents: read

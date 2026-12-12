@@ -10,21 +10,20 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tailscale
-# The core tag is v1.106.4-r2. The package release stays r1 because no
-# v1.106.4 router package has been published; 1.106.4-r1 still upgrades
-# 1.104.7-r1. The core commit and tarball hash are resolved from the public
-# tag by .github/scripts/resolve_core_source.py before this release is built.
+# Package revisions advance independently of the core source tag.
+# Resolve the core commit, tarball hash and transport versions from the
+# public tag with .github/scripts/resolve_core_source.py before building.
 PKG_VERSION:=1.106.4
-PKG_RELEASE:=1
-PKG_SOURCE_VERSION:=v1.106.4-r2
-PKG_COMMIT:=6a92d912187db86174593fdd944a589fda4b1f3a
-PKG_WIREGUARD_VERSION:=v0.0.38
-PKG_QUIC_VERSION:=v0.66.0-quic.1
-PKG_UTLS_VERSION:=v1.8.3-quic.1
+PKG_RELEASE:=2
+PKG_SOURCE_VERSION:=v1.106.4-r3
+PKG_COMMIT:=2e4922239a11e615c33896c3d2df609cd5b3ca81
+PKG_WIREGUARD_VERSION:=v0.0.39
+PKG_QUIC_VERSION:=v0.66.0-quic.2
+PKG_UTLS_VERSION:=v1.8.3-quic.2
 
 PKG_SOURCE:=$(PKG_NAME)-$(patsubst v%,%,$(PKG_SOURCE_VERSION)).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/LiuTangLei/tailscale/tar.gz/$(PKG_SOURCE_VERSION)?
-PKG_HASH:=c5173115427baaec6eb4613470a989e21677cf750147ce8db75da706845880c2
+PKG_HASH:=d69866f66ec7dacf6fdcdbd15139365aae4b7721d27633d8c92f22a05342b6c7
 
 PKG_MAINTAINER:=LiuTangLei <liu.tang.lei@gmail.com>
 PKG_LICENSE:=BSD-3-Clause

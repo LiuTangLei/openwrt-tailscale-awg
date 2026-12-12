@@ -452,26 +452,34 @@ esac
             control.terminate(); control.wait(timeout=5)
             subprocess.run(['ip', 'link', 'del', 'asus-test0'], check=True)
 
-    @unittest.skipUnless(os.environ.get('TS_ASUS_BASELINE_BUNDLE'), 'set TS_ASUS_BASELINE_BUNDLE for actual 1.104.6 cross-core rollback')
+    def install_previous_release(self):
+        fixture = os.environ.get('TS_ASUS_PREVIOUS_RELEASE_DIR')
+        if not fixture:
+            self.skipTest('set TS_ASUS_PREVIOUS_RELEASE_DIR to the prior published ARM64 bundle')
+        fixture = Path(fixture)
+        archive, = fixture.glob('tailscale-asus-v*-arm64.gz')
+        manifest = archive.with_suffix('.gz.manifest')
+        info = dict(row.split('=', 1) for row in manifest.read_text().splitlines())
+        self.assertNotEqual(info['release'], RELEASE)
+        subprocess.run([SHELL, str(fixture / 'tailscale-asus'), 'install', '--platform', 'stock',
+                        '--bundle', str(archive), '--manifest', str(manifest)],
+                       env=ENV, capture_output=True, check=True, timeout=60)
+        self.assertEqual(current(), info['release'] + '-arm64')
+        self.assertIn(info['core'], command('cli', 'version'))
+        return current(), info['core']
+
     def test_14_cross_core_update_and_rollback(self):
-        old_core = '42e1cdcb7e058f64104aa7f4f42e7b3dda015253'
-        old_raw = gzip.decompress(Path(os.environ['TS_ASUS_BASELINE_BUNDLE']).read_bytes())
-        old_manager = INPUTS / 'old-manager'; INPUTS.mkdir(exist_ok=True)
-        old_manager.write_text(MANAGER.read_text().replace(CORE, old_core).replace(CORE_TAG, 'v1.104.6'))
-        archive, manifest = make_bundle('v1.104.6', binary=old_raw, core=old_core,
-                                        core_tag='v1.104.6', version='1.104.6', manager_sha256=sha(old_manager))
-        result = subprocess.run([SHELL, str(old_manager), 'install', '--bundle', str(archive),
-                                 '--manifest', str(manifest), '--platform', 'stock'], env=ENV, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
-        self.assertIn('1.104.6', command('cli', 'version'))
+        # Package revisions can share a base version. Check the running commit.
+        previous, old_core = self.install_previous_release()
+        self.assertNotEqual(old_core, CORE)
         install(make_bundle('v1.104.8', binary=(REPO / 'asus/out/stalled-daemon').read_bytes()), expected=1)
-        self.assertEqual(current(), 'v1.104.6-arm64')
-        self.assertIn('1.104.6', command('cli', 'version'))
+        self.assertEqual(current(), previous)
+        self.assertIn(old_core, command('cli', 'version'))
         install()
-        self.assertIn(VERSION, command('cli', 'version'))
+        self.assertIn(CORE, command('cli', 'version'))
         command('rollback')
-        self.assertEqual(current(), 'v1.104.6-arm64')
-        self.assertIn('1.104.6', command('cli', 'version'))
+        self.assertEqual(current(), previous)
+        self.assertIn(old_core, command('cli', 'version'))
 
     def test_15_missing_socket_restarts_owned_daemon(self):
         install()
@@ -697,18 +705,7 @@ esac
         self.assertIn('running', command('status'))
 
     def test_35_bootstrap_upgrades_and_rolls_back_published_release(self):
-        fixture = os.environ.get('TS_ASUS_PREVIOUS_RELEASE_DIR')
-        if not fixture:
-            self.skipTest('set TS_ASUS_PREVIOUS_RELEASE_DIR to the published v1.104.7 ARM64 assets')
-        fixture = Path(fixture)
-        archive, = fixture.glob('tailscale-asus-v*-arm64.gz')
-        old_release = archive.name[len('tailscale-asus-'):-len('-arm64.gz')]
-        self.assertNotEqual(old_release, RELEASE)
-        subprocess.run([SHELL, str(fixture / 'tailscale-asus'), 'install', '--platform', 'stock',
-                        '--bundle', str(archive), '--manifest', str(archive.with_suffix('.gz.manifest'))],
-                       env=ENV, capture_output=True, check=True, timeout=60)
-        previous = current()
-        self.assertEqual(previous, f'{old_release}-arm64')
+        previous, _ = self.install_previous_release()
         identity = sha(HOME / 'state/tailscaled.state')
         self.bootstrap(args=('--no-menu',))
         self.assertEqual(current(), f'{RELEASE}-arm64')

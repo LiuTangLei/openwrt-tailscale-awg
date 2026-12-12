@@ -92,7 +92,9 @@ def build_payload(source, payload, release, arch, go, jobs, output):
     ldflags = (f"-s -w -buildid= -X tailscale.com/version.longStamp={VERSION} "
                f"-X tailscale.com/version.shortStamp={VERSION} "
                f"-X tailscale.com/version.gitCommitStamp={CORE}")
-    subprocess.run([go, "build", f"-p={jobs}", "-mod=readonly", "-trimpath",
+    # Go's automatic module version depends on locally visible Git history.
+    # Match the pinned MikroTik build: verify HEAD above and embed CORE explicitly.
+    subprocess.run([go, "build", f"-p={jobs}", "-mod=readonly", "-trimpath", "-buildvcs=false",
                     "-tags", TAGS, "-ldflags", ldflags, "-o", str(binary),
                     "./cmd/tailscaled"], cwd=source, env=env, check=True)
     with binary.open("rb") as src, archive.open("wb") as dst:

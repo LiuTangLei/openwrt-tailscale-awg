@@ -70,7 +70,7 @@ jobs:
     permissions:
       contents: write
     env:
-      TAG: mikrotik-v1.106.4-r2
+      TAG: mikrotik-v1.106.4-r3
     steps:
       - uses: actions/checkout@v4
       - name: Download the tested artifacts
