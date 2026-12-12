@@ -717,6 +717,74 @@ esac
         self.assertEqual(sha(HOME / 'state/tailscaled.state'), identity)
         self.assertIn('running', command('status'))
 
+    def test_36_corrupt_rollback_payload_without_cache_preserves_active(self):
+        install()
+        install(make_bundle('v1.104.8'))
+        previous = (HOME / 'previous').read_text().strip()
+        self.assertEqual(current(), 'v1.104.8-arm64')
+        self.assertEqual(previous, 'v1.104.7-arm64')
+        # A damaged compressed previous plus no unpacked RAM copy: the
+        # rollback preflight must refuse it without stopping the active daemon.
+        shutil.rmtree(RUN / 'instances' / previous, ignore_errors=True)
+        (HOME / 'releases' / previous / 'payload.gz').write_bytes(b'damaged')
+        pid = (RUN / 'daemon.pid').read_text()
+        message = command('rollback', expected=1)
+        self.assertIn('payload checksum mismatch', message)
+        self.assertEqual(current(), 'v1.104.8-arm64')
+        self.assertEqual((HOME / 'previous').read_text().strip(), previous)
+        self.assertEqual((RUN / 'daemon.pid').read_text(), pid)
+        self.assertIn('running', command('status'))
+
+    def test_37_failed_rollback_restores_active_and_keeps_previous(self):
+        install(); marker = HOME / 'state/test-identity'; marker.write_text('keep')
+        install(make_bundle('v1.104.8'))
+        previous = (HOME / 'previous').read_text().strip()
+        self.assertEqual(previous, 'v1.104.7-arm64')
+        release = HOME / 'releases' / previous
+        payload = (release / 'payload.gz').read_bytes()
+        manifest = (release / 'manifest').read_text()
+        # The stored previous passes checksum/version preflight but its daemon
+        # cannot stay up. Rollback must restore the active release and leave
+        # the previous pointer intact for a later retry.
+        bad = f'#!/bin/sh\nif [ "${{1:-}}" = --version ]; then echo "{CORE}"; exit 0; fi\nexit 42\n'.encode()
+        (release / 'payload.gz').write_bytes(gzip.compress(bad, mtime=0))
+        fields = dict(line.split('=', 1) for line in manifest.splitlines())
+        fields['sha256'] = sha(release / 'payload.gz')
+        fields['binary_sha256'] = hashlib.sha256(bad).hexdigest()
+        fields['binary_bytes'] = str(len(bad))
+        (release / 'manifest').write_text(''.join(f'{key}={value}\n' for key, value in fields.items()))
+        shutil.rmtree(RUN / 'instances' / previous, ignore_errors=True)
+        message = command('rollback', expected=1)
+        self.assertIn('rollback failed', message)
+        self.assertEqual(current(), 'v1.104.8-arm64')
+        self.assertEqual((HOME / 'previous').read_text().strip(), previous)
+        self.assertFalse((HOME / 'pending').exists())
+        self.assertIn('running', command('status'))
+        # Restoring the stored payload makes the same previous slot retryable.
+        (release / 'payload.gz').write_bytes(payload)
+        (release / 'manifest').write_text(manifest)
+        command('rollback')
+        self.assertEqual(current(), previous)
+        self.assertEqual(marker.read_text(), 'keep')
+        self.assertIn('running', command('status'))
+
+
+    def test_38_rollback_power_loss_before_commit(self):
+        install()
+        install(make_bundle('v1.104.8'))
+        old, candidate = current(), (HOME / 'previous').read_text().strip()
+        command('stop')
+        # Simulate a power cut after both pointers were swapped, before commit.
+        (HOME / 'pending').write_text(old + '\n')
+        (HOME / 'current').write_text(candidate + '\n')
+        (HOME / 'previous').write_text(old + '\n')
+        shutil.rmtree(RUN)
+        self.assertIn('recovered interrupted update', command('boot'))
+        self.assertEqual(current(), old)
+        self.assertEqual((HOME / 'previous').read_text().strip(), candidate)
+        self.assertFalse((HOME / 'pending').exists())
+        self.assertIn('running', command('status'))
+
 
 if __name__ == '__main__':
     if not Path('/.dockerenv').exists() or os.environ.get('TS_ASUS_TEST_CONTAINER') != '1':

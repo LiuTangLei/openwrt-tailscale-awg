@@ -62,6 +62,8 @@ cleanup() {
         RECOVER=false
         stop_service
         if [ -n "$RECOVER_SLOT" ]; then
+            if [ "$RECOVER_NEW" = false ] && [ "$RECOVER_SLOT" != "$RECOVER_CANDIDATE" ] &&
+               [ -n "$RECOVER_CANDIDATE" ]; then put_pointer previous "$RECOVER_CANDIDATE"; fi
             put_pointer current "$RECOVER_SLOT"
             start_service || note "recovery needs attention; compressed previous release and identity remain on flash"
         else rm -f "$HOME_DIR/current"; fi
@@ -416,12 +418,18 @@ run_menu() {
 }
 recover_pending() {
     [ -f "$HOME_DIR/pending" ] || return 0
-    local previous
+    local previous candidate
     previous=$(pointer pending)
+    candidate=$(pointer current)
     # pending is durable before activation. A crash never commits a release
     # whose readiness/hook installation was not completed.
     if [ "$previous" != none ]; then
         stop_service
+        # A rollback may have swapped both pointers just before losing power.
+        if [ -n "$candidate" ] && [ "$candidate" != "$previous" ] &&
+           [ "$(pointer previous)" = "$previous" ] && [ -d "$HOME_DIR/releases/$candidate" ]; then
+            put_pointer previous "$candidate"
+        fi
         put_pointer current "$previous"
         start_service || die "interrupted update restored previous payload, but daemon needs attention"
         note "recovered interrupted update to $previous"
@@ -515,6 +523,45 @@ EOF
     done
     note "installed $RELEASE ($PLATFORM). Login explicitly with: $HOME_DIR/tailscale-asus cli up --accept-dns=false --accept-routes=false"
 }
+rollback_release() {
+    recover_pending
+    detect_arch
+    local old previous destination
+    old=$(pointer current); previous=$(pointer previous)
+    [ -n "$old" ] || die "nothing installed"
+    [ -n "$previous" ] && [ -d "$HOME_DIR/releases/$previous" ] || die "no rollback release"
+    [ "$previous" != "$old" ] || die "rollback target is already active"
+    destination="$HOME_DIR/releases/$previous"
+    [ -f "$destination/manifest" ] && [ -f "$destination/payload.gz" ] && [ -f "$destination/manager" ] ||
+        die "rollback release is incomplete; active release is untouched"
+    # Validate the stored release before stopping anything: a damaged or
+    # non-runnable previous payload must never displace the active release.
+    manifest_check "$destination/manifest"
+    [ "$SLOT" = "$previous" ] || die "rollback release identity mismatch; active release is untouched"
+    [ "$(sha "$destination/manager")" = "$MANAGER_SHA" ] || die "rollback manager checksum mismatch; active release is untouched"
+    STAGE="$RUN_DIR/rollback.$$"
+    mkdir "$STAGE" || die "cannot create rollback staging directory"
+    unpack "$destination/payload.gz" "$STAGE/bin"
+    mkdir -p "$RUN_DIR/instances"
+    rm -rf "$RUN_DIR/instances/$previous"
+    mv "$STAGE/bin" "$RUN_DIR/instances/$previous"
+    # pending is durable before activation so a crash or power cut can restore
+    # the active release on boot; a failed rollback leaves previous retryable.
+    put_pointer pending "$old"
+    sync
+    RECOVER_SLOT=$old; RECOVER_CANDIDATE=$previous; RECOVER_NEW=false; RECOVER=true
+    stop_service
+    put_pointer current "$previous"
+    start_service || die "rollback failed; restoring active release"
+    # Commit only after the candidate is serving; until here cleanup's RECOVER
+    # path restores the original active release and keeps previous retryable.
+    put_pointer previous "$old"
+    sync
+    rm -f "$HOME_DIR/pending"
+    sync
+    RECOVER=false
+    note "rolled back to $previous"
+}
 uninstall() {
     [ -f "$HOME_DIR/platform" ] || die "nothing installed"
     PLATFORM=$(cat "$HOME_DIR/platform"); hooks_check
@@ -582,10 +629,7 @@ case "$COMMAND" in
     start|boot) lock; recover_pending; start_service;;
     stop) lock; stop_service;;
     restart) lock; stop_service; start_service;;
-    rollback)
-        lock; old=$(pointer current); previous=$(pointer previous); [ -n "$previous" ] && [ -d "$HOME_DIR/releases/$previous" ] || die "no rollback release"
-        stop_service; put_pointer current "$previous"
-        if start_service; then put_pointer previous "$old"; sync; else put_pointer current "$old"; start_service || true; die "rollback failed; restored active release"; fi;;
+    rollback) lock; rollback_release;;
     uninstall) lock; uninstall;;
     *) usage >&2; exit 1;;
 esac
