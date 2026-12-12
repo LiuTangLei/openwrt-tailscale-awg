@@ -1,9 +1,9 @@
-Verified source: v1.106.4-r2 (6a92d912187db86174593fdd944a589fda4b1f3a)
-/tmp/tmp.lakHYtPy6J/unpacked: go1.27.4
+Verified source: v1.106.4-r3 (2e4922239a11e615c33896c3d2df609cd5b3ca81)
+/tmp/tmp.OIQVb8q6v4/unpacked: go1.27.4
 	path	tailscale.com/cmd/tailscaled
 	mod	tailscale.com	(devel)	
 	dep	filippo.io/edwards25519	v1.2.0	h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=
-	dep	github.com/LiuTangLei/wireguard-go	v0.0.38	h1:pD1W41yy4eGuAw27M/N1KwljsPQn22loJ0PJv+ZqFJ4=
+	dep	github.com/LiuTangLei/wireguard-go	v0.0.39	h1:hAeMePLMB4TRNE3ayAywSUntKR8RXu/IxGipc+QrYZA=
 	dep	github.com/anmitsu/go-shlex	v0.0.0-20200514113438-38f4b401e2be	h1:9AeTilPcZAjCFIImctFaOjnTIavg87rW78vTPkQqLI8=
 	dep	github.com/aws/aws-sdk-go-v2	v1.47.3	h1:HRoT/MkNi3bjO5xF4dCzLzvVmkvRGHj3/cLINDnJejk=
 	dep	github.com/aws/aws-sdk-go-v2/config	v1.33.9	h1:Hv6bcQUJVnmuWaKjqD6Ot8sE75NrWsWV20oGT5aWle0=
@@ -54,10 +54,10 @@ Verified source: v1.106.4-r2 (6a92d912187db86174593fdd944a589fda4b1f3a)
 	dep	github.com/pkg/sftp	v1.13.11	h1:0N92SLTB8JqASJB14ZLHHzFnBV8mG9zw4K7jghEFWuE=
 	dep	github.com/quic-go/qpack	v0.6.0	h1:g7W+BMYynC1LbYLSqRt8PBg5Tgwxn214ZZR34VIOjz8=
 	dep	github.com/quic-go/quic-go	v0.66.0
-	=>	github.com/LiuTangLei/quic-go	v0.66.0-quic.1	h1:UjmP9c1PkyRsyZb3Rgr5i3q5kKJZYXZBc5gnaS7oHQ0=
+	=>	github.com/LiuTangLei/quic-go	v0.66.0-quic.2	h1:QoGfQcQsWymSOZWgzWsaEwLyqF1kViOMhip0qPaRfDc=
 	
 	dep	github.com/refraction-networking/utls	v1.8.2
-	=>	github.com/LiuTangLei/utls	v1.8.3-quic.1	h1:VIOXeUMITdHsnupn7s6Nm6HO+QfM6s6HNyyYTxkdqRs=
+	=>	github.com/LiuTangLei/utls	v1.8.3-quic.2	h1:rTRzRTs2V0OHO3Bky6SwLcie2O4Nrlw4qrThM96Wx4Y=
 	
 	dep	github.com/safchain/ethtool	v0.7.0	h1:rlJzfDetsVvT61uz8x1YIcFn12akMfuPulHtZjtb7Is=
 	dep	github.com/skip2/go-qrcode	v0.0.0-20200617195104-da1b6568686e	h1:MRM5ITcdelLK2j1vwZ3Je0FKVCfqOLp5zO6trqMLYs0=
