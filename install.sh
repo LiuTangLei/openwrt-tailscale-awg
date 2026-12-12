@@ -766,6 +766,230 @@ maybe_guard_install() {
     return "$grc"
 }
 
+installed_packages() {
+    case "$PACKAGE_MANAGER" in
+        opkg) opkg list-installed ;;
+        apk) apk info ;;
+        *) return 1 ;;
+    esac
+}
+
+ensure_dependencies() {
+    local packages pkg attempt ready
+    for attempt in 1 2 3 4; do
+        packages=$(installed_packages) || return 1
+        ready=true
+        for pkg in $PACKAGES_TO_CHECK; do
+            echo "$packages" | grep -Eq "^$pkg( |$)" || { ready=false; break; }
+        done
+        $ready && return 0
+        [ "$attempt" = 4 ] && return 1
+        echo "[INFO]: 正在安装依赖包 ($attempt/3) $PACKAGES_TO_CHECK"
+        "$PACKAGE_MANAGER" update || continue
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg install $PACKAGES_TO_CHECK ;;
+            apk) apk add --no-cache $PACKAGES_TO_CHECK ;;
+        esac
+    done
+}
+
+# 下载、校验、备份期间保持旧服务运行。
+# 临时变量和信号处理仅在模式转换子进程内生效。
+switch_install() (
+    mode="$1"
+    target=${2%/}
+    work=$(mktemp -d /tmp/tailscale-switch.XXXXXX) || exit 1
+    staged=""
+    changed=false
+    running=false
+    enabled=false
+    registered=false
+    trap 'switch_finish' EXIT
+    trap 'exit 130' INT TERM HUP
+
+    echo "[INFO]: 准备切换到 $mode"
+    avail=$(df -Pk "$target" 2>/dev/null | awk 'NR==2 {print $(NF-2)}')
+    [ "$avail" -ge "$(((TAILSCALE_FILE_SIZE + 1) * 1024))" ] 2>/dev/null || {
+        echo "[ERROR]: 可用空间不足 $target"
+        exit 1
+    }
+
+    # 列表只含固定路径和已经过字符白名单校验的新目录。旧标记中的路径单独引用。
+    set -f
+    bins="/usr/bin/tailscale /usr/bin/tailscaled /usr/sbin/tailscale /usr/sbin/tailscaled /tmp/tailscale /tmp/tailscaled $TAILSCALE_MODE_MARKER"
+    files="/etc/config/tailscale /etc/init.d/tailscale /etc/tailscale/tailscaled.state"
+    old_path=""
+    if [ -f "$TAILSCALE_MODE_MARKER" ]; then
+        old_path=$(sed -n 's/^binary://p' "$TAILSCALE_MODE_MARKER")
+        old_path=${old_path%/}
+    fi
+    if [ "$mode" = persistent ]; then
+        case "$PACKAGE_MANAGER" in
+            opkg) ext=ipk ;;
+            apk) ext=apk ;;
+            *) exit 1 ;;
+        esac
+        package="$work/$TAILSCALE_FILE.$ext"
+        download_verified "$TAILSCALE_FILE.$ext" "$ext" "$package" || exit 1
+        files="$files /etc/init.d/tailscale.apk-new /etc/init.d/tailscale.opkg-new"
+    else
+        # 在目标文件系统暂存二进制文件，切换时通过重命名安装。
+        staged=$(mktemp -d "$target/.tailscale-switch.XXXXXX") || exit 1
+        download_verified tailscaled bin "$staged/tailscaled" || exit 1
+        chmod 755 "$staged/tailscaled" || exit 1
+        mkdir -p "$work/etc/init.d" "$work/etc/config" || exit 1
+        binary_fetch_support_files "$work"
+        grep -q '/usr/sbin/tailscaled' "$work/etc/init.d/tailscale" || exit 1
+        if [ "$mode" = temp ]; then
+            cp "$0" "$work/install.sh" || exit 1
+            files="$files /usr/sbin/install.sh"
+        elif [ "$target" != /usr/sbin ]; then
+            bins="$bins $target/tailscale $target/tailscaled"
+            sed "s|/usr/sbin/tailscaled|$target/tailscaled|g" "$work/etc/init.d/tailscale" > "$work/init" &&
+                mv -f "$work/init" "$work/etc/init.d/tailscale" || exit 1
+        fi
+    fi
+
+    ensure_dependencies || { echo "[ERROR]: 依赖检查失败"; exit 1; }
+    packages=$(installed_packages) || exit 1
+    echo "$packages" | grep -Eq '^tailscale( |$)' && registered=true
+    if [ "$mode" = persistent ]; then
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg --noaction install --force-reinstall "$package" ;;
+            apk) apk add --simulate --force-reinstall --allow-untrusted --force-overwrite "$package" ;;
+        esac || exit 1
+    elif $registered; then
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg --noaction remove tailscale ;;
+            apk) apk del --simulate tailscale ;;
+        esac || exit 1
+    fi
+
+    files="$bins $files"
+    for file in $files; do
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            [ -f "$file" ] || [ -L "$file" ] || exit 1
+            mkdir -p "$work/old${file%/*}" && cp -a "$file" "$work/old$file" || exit 1
+        fi
+    done
+
+    /etc/init.d/tailscale enabled >/dev/null 2>&1 && enabled=true
+    if pidof tailscaled >/dev/null 2>&1; then
+        running=true
+        /etc/init.d/tailscale stop || exit 1
+        for i in 1 2 3 4 5; do
+            pidof tailscaled >/dev/null 2>&1 || break
+            sleep 1
+        done
+        pidof tailscaled >/dev/null 2>&1 && exit 1
+    fi
+
+    changed=true
+    if [ "$mode" != persistent ] && $registered; then
+        switch_remove_package || exit 1
+    fi
+    rm -f $bins || exit 1
+    if [ "$mode" = persistent ]; then
+        rm -f /etc/init.d/tailscale.apk-new /etc/init.d/tailscale.opkg-new || exit 1
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg install --force-reinstall "$package" ;;
+            apk) apk add --force-reinstall --allow-untrusted --force-overwrite "$package" ;;
+        esac || exit 1
+        for pending in /etc/init.d/tailscale.apk-new /etc/init.d/tailscale.opkg-new; do
+            if [ -f "$pending" ]; then
+                mv -f "$pending" /etc/init.d/tailscale || exit 1
+            fi
+        done
+    else
+        cp "$work/etc/init.d/tailscale" /etc/init.d/tailscale || exit 1
+        if [ -f "$work/etc/config/tailscale" ]; then
+            cp "$work/etc/config/tailscale" /etc/config/tailscale || exit 1
+        fi
+        mv "$staged/tailscaled" "$target/tailscaled" && ln -s tailscaled "$target/tailscale" || exit 1
+        if [ "$mode" = temp ]; then
+            printf '%s\n' "$TMP_TAILSCALE" > /usr/sbin/tailscale &&
+                printf '%s\n' "$TMP_TAILSCALED" > /usr/sbin/tailscaled &&
+                cp "$work/install.sh" /usr/sbin/install.sh &&
+                chmod 755 /usr/sbin/install.sh /usr/sbin/tailscale /usr/sbin/tailscaled || exit 1
+        else
+            echo "binary:$target" > "$TAILSCALE_MODE_MARKER" || exit 1
+            if [ "$target" != /usr/sbin ]; then
+                ln -s "$target/tailscaled" /usr/sbin/tailscaled &&
+                    ln -s "$target/tailscale" /usr/sbin/tailscale || exit 1
+            fi
+        fi
+    fi
+
+    # 卸包时配置文件或节点身份可能被移除。
+    for file in /etc/config/tailscale /etc/tailscale/tailscaled.state; do
+        if [ -e "$work/old$file" ] || [ -L "$work/old$file" ]; then
+            if [ "$file" = /etc/config/tailscale ] || [ ! -f "$file" ]; then
+                mkdir -p "${file%/*}" && rm -f "$file" && cp -a "$work/old$file" "$file" || exit 1
+            fi
+        fi
+    done
+    [ -x /usr/sbin/tailscaled ] && [ -x /usr/sbin/tailscale ] &&
+        sh -n /etc/init.d/tailscale && chmod 755 /etc/init.d/tailscale || exit 1
+    check_tailscale_install_status
+    [ "$IS_TAILSCALE_INSTALLED" = true ] && [ "$TAILSCALE_INSTALL_STATUS" = "$mode" ] || exit 1
+    /etc/init.d/tailscale enable || exit 1
+    if ! pidof tailscaled >/dev/null 2>&1; then
+        /etc/init.d/tailscale start || exit 1
+    fi
+    sleep 3
+    pidof tailscaled >/dev/null 2>&1 || exit 1
+    changed=false
+    running=false
+    if [ -n "$old_path" ] && [ ! "$old_path" -ef /usr/sbin ] && [ ! "$old_path" -ef "$target" ]; then
+        rm -f "$old_path/tailscale" "$old_path/tailscaled"
+    fi
+    echo "[INFO]: 模式切换完成 ($mode)"
+)
+
+switch_remove_package() {
+    case "$PACKAGE_MANAGER" in
+        opkg) opkg remove tailscale ;;
+        apk) apk del tailscale ;;
+    esac || return 1
+    packages=$(installed_packages) || return 1
+    ! echo "$packages" | grep -Eq '^tailscale( |$)'
+}
+
+switch_finish() {
+    local rc=$? file failed=false
+    trap '' INT TERM HUP
+    [ -z "$staged" ] || rm -rf "$staged"
+    if $changed; then
+        echo "[WARNING]: 正在恢复原安装"
+        [ ! -x /etc/init.d/tailscale ] || /etc/init.d/tailscale stop 2>/dev/null
+        if [ "$mode" = persistent ] && ! $registered && installed_packages | grep -Eq '^tailscale( |$)'; then
+            switch_remove_package || failed=true
+        fi
+        rm -f $files || failed=true
+        for file in $files; do
+            if [ -e "$work/old$file" ] || [ -L "$work/old$file" ]; then
+                mkdir -p "${file%/*}" && cp -a "$work/old$file" "$file" || failed=true
+            fi
+        done
+        if $enabled; then
+            /etc/init.d/tailscale enable || failed=true
+        else
+            /etc/init.d/tailscale disable || failed=true
+        fi
+    fi
+    if $running && ! pidof tailscaled >/dev/null 2>&1; then
+        /etc/init.d/tailscale start || failed=true
+        sleep 2
+        pidof tailscaled >/dev/null 2>&1 || failed=true
+    fi
+    if $failed; then
+        echo "[ERROR]: 回滚未完成，保留备份于 $work"
+    else
+        rm -rf "$work"
+    fi
+    [ "$rc" = 0 ] || echo "[ERROR]: 模式切换失败"
+}
+
 persistent_install() {
     local confirm2persistent_install=$1
     local silent_install=$2
@@ -796,30 +1020,26 @@ persistent_install() {
         return "$guard_result"
     fi
 
-    # 切换模式时先停服务（此时旧 CLI 仍存在, down/logout 才能生效），再清理旧文件
     if [ "$confirm2persistent_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: 停止现有tailscale服务..."
-        tailscale_stoper
-    fi
-
-    echo ""
-    clean_old_installation
-
-    if [ "$confirm2persistent_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: 清理临时文件..."
-        rm -rf /tmp/tailscale
-        rm -rf /tmp/tailscaled
-        rm -rf /usr/sbin/tailscale
-        rm -rf /usr/sbin/tailscaled
-        echo "[INFO]: 临时文件清理完成"
-        # 移除包管理器中的残留记录: 否则同版本重装会被跳过, 导致文件缺失
-        pkg_remove_tailscale
+        switch_install persistent /usr/sbin || exit 1
+        check_tailscale_install_status
+        if [ "$silent_install" != "true" ]; then
+            init "" "false"
+        fi
+        return 0
     fi
 
     echo ""
     echo "[INFO]: 正在持久安装..."
     echo "[INFO]: 开始下载tailscale文件..."
-    downloader
+    local ext
+    case "$PACKAGE_MANAGER" in
+        opkg) ext=ipk ;;
+        apk) ext=apk ;;
+        *) exit 1 ;;
+    esac
+    download_verified "$TAILSCALE_FILE.$ext" "$ext" "/tmp/$TAILSCALE_FILE.$ext" || exit 1
+    clean_old_installation
 
     # 安装前停止服务：避免安装触发的 start 对运行中的 daemon 执行清理，
     # 导致地址与防火墙规则丢失（运行中的 daemon 不会因实例数据未变而被 procd 重启）
@@ -1013,22 +1233,13 @@ temp_install() {
         return "$guard_result"
     fi
 
-    # 切换模式时先停服务（此时旧 CLI 仍存在, down/logout 才能生效），再清理旧文件
     if [ "$confirm2temp_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: 停止现有tailscale服务..."
-        tailscale_stoper
-    fi
-
-    echo ""
-    clean_old_installation
-
-    if [ "$confirm2temp_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: 清理持久安装文件..."
-        rm -rf /usr/sbin/tailscale
-        rm -rf /usr/sbin/tailscaled
-        echo "[INFO]: 持久安装文件清理完成"
-        # 移除包管理器中的残留记录: 否则同版本重装会被跳过, 导致文件缺失
-        pkg_remove_tailscale
+        switch_install temp /tmp || exit 1
+        check_tailscale_install_status
+        if [ "$silent_install" != "true" ]; then
+            init "" "false"
+        fi
+        return 0
     fi
 
     echo ""
@@ -1089,6 +1300,7 @@ temp_install() {
     done
 
     echo "[INFO]: 创建启动脚本..."
+    clean_old_installation
     echo "$TMP_TAILSCALE" > /usr/sbin/tailscale
     echo "$TMP_TAILSCALED" > /usr/sbin/tailscaled
     ln -sf /tmp/tailscaled /tmp/tailscale
@@ -1099,75 +1311,8 @@ temp_install() {
         chmod 755 /usr/sbin/install.sh 2>/dev/null || true
     fi
 
-    # 依赖包(kmod-tun 等)对临时安装同样必需, CLI 与菜单安装保持一致
-    if [ "$PACKAGE_MANAGER" = "opkg" ] || [ "$PACKAGE_MANAGER" = "apk" ]; then
-        echo "[INFO]: 安装依赖包..."
-        local pkg_install_success=false
-        local pkg_attempt_range="1 2 3"
-
-        for pkg_attempt in $pkg_attempt_range; do
-            echo "[INFO]: 依赖包安装尝试 $pkg_attempt/3"
-            if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-                # 先检查依赖是否已齐全: 已齐全时无需访问包源, 避免包源不可达阻断安装
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed 2>/dev/null | grep -q "^$pkg " || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包已安装, 跳过包源更新"
-                    break
-                fi
-
-                echo "[INFO]: 更新opkg包列表..."
-                opkg update || continue
-                echo "[INFO]: 安装依赖包: $PACKAGES_TO_CHECK"
-                opkg install $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed | grep -q "^$pkg " || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包安装成功"
-                    break
-                fi
-            elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-                # 先检查依赖是否已齐全: 已齐全时无需访问包源, 避免包源不可达阻断安装
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info 2>/dev/null | grep -q "^$pkg$" || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包已安装, 跳过包源更新"
-                    break
-                fi
-
-                echo "[INFO]: 更新apk包列表..."
-                apk update || continue
-                echo "[INFO]: 安装依赖包: $PACKAGES_TO_CHECK"
-                apk add --no-cache $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info | grep -q "^$pkg$" || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包安装成功"
-                    break
-                fi
-            fi
-        done
-
-        if ! $pkg_install_success; then
-            echo "[ERROR]: 依赖包安装失败，已重试3次，可能原因：网络连接异常或包源不可用"
-            exit 1
-        fi
+    if [ -n "$PACKAGE_MANAGER" ]; then
+        ensure_dependencies || { echo "[ERROR]: 依赖检查失败"; exit 1; }
     fi
 
     echo "[INFO]: 设置文件权限..."
@@ -1297,7 +1442,8 @@ validate_install_path() {
 # 避免中断的下载损坏现有脚本导致服务无法启动
 binary_fetch_support_files() {
     local attempt_timeout=20
-    local dl_tmp="/tmp/tailscale-support.download"
+    local root="${1:-}"
+    local dl_tmp="${root:-/tmp}/tailscale-support.download"
     local attempt_times
 
     echo "[INFO]: 下载配置文件和初始化脚本..."
@@ -1316,12 +1462,12 @@ binary_fetch_support_files() {
             sleep 2
         done
         if [ "$cfg_ok" = "true" ] \
-            && cp "$dl_tmp" "/etc/config/tailscale.new" 2>/dev/null \
-            && [ -s "/etc/config/tailscale.new" ] \
-            && mv -f "/etc/config/tailscale.new" "/etc/config/tailscale" 2>/dev/null; then
+            && cp "$dl_tmp" "${root}/etc/config/tailscale.new" 2>/dev/null \
+            && [ -s "${root}/etc/config/tailscale.new" ] \
+            && mv -f "${root}/etc/config/tailscale.new" "${root}/etc/config/tailscale" 2>/dev/null; then
             rm -f "$dl_tmp"
         else
-            rm -f "$dl_tmp" "/etc/config/tailscale.new"
+            rm -f "$dl_tmp" "${root}/etc/config/tailscale.new"
             echo "[ERROR]: 配置文件下载失败, 已中止更新"
             exit 1
         fi
@@ -1332,14 +1478,14 @@ binary_fetch_support_files() {
         rm -f "$dl_tmp"
         if wget -O "$dl_tmp" --timeout="$attempt_timeout" "${AVAILABLE_URL_HEAD}/${DEVICE_TARGET}/tailscale.init" \
             && [ -s "$dl_tmp" ] && sh -n "$dl_tmp" 2>/dev/null; then
-            if cp "$dl_tmp" "/etc/init.d/tailscale.new" 2>/dev/null \
-                && [ -s "/etc/init.d/tailscale.new" ] \
-                && mv -f "/etc/init.d/tailscale.new" "/etc/init.d/tailscale" 2>/dev/null; then
-                chmod +x "/etc/init.d/tailscale" 2>/dev/null || true
+            if cp "$dl_tmp" "${root}/etc/init.d/tailscale.new" 2>/dev/null \
+                && [ -s "${root}/etc/init.d/tailscale.new" ] \
+                && mv -f "${root}/etc/init.d/tailscale.new" "${root}/etc/init.d/tailscale" 2>/dev/null; then
+                chmod +x "${root}/etc/init.d/tailscale" 2>/dev/null || true
                 rm -f "$dl_tmp"
                 return 0
             fi
-            rm -f "/etc/init.d/tailscale.new"
+            rm -f "${root}/etc/init.d/tailscale.new"
         fi
         rm -f "$dl_tmp"
         sleep 2
@@ -1614,25 +1760,13 @@ binary_install() {
         return "$guard_result"
     fi
 
-    # 切换模式时先停服务（此时旧 CLI 仍存在, down/logout 才能生效），再清理旧文件
     if [ "$confirm2binary_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: 停止现有tailscale服务..."
-        tailscale_stoper
-    fi
-
-    echo ""
-    # 同模式更新不预先删除旧二进制: 下载校验成功后由 mv 原子替换接管,
-    # 下载失败时旧程序仍可继续服务 (仅切换模式时清理旧安装)
-    if [ "$confirm2binary_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        clean_old_installation
-    fi
-
-    if [ "$confirm2binary_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: 清理旧安装文件..."
-        rm -rf /tmp/tailscale /tmp/tailscaled
-        echo "[INFO]: 清理完成"
-        # 移除包管理器中的残留记录: 否则同版本重装会被跳过, 导致文件缺失
-        pkg_remove_tailscale
+        switch_install binary "$install_path" || exit 1
+        check_tailscale_install_status
+        if [ "$silent_install" != "true" ]; then
+            init "" "false"
+        fi
+        return 0
     fi
 
     echo ""
@@ -1708,80 +1842,7 @@ binary_install() {
         ln -sf "${install_path}/tailscale" "/usr/sbin/tailscale" 2>/dev/null || true
     fi
 
-    # 安装依赖包（如果包管理器可用）
-    if [ -n "$PACKAGE_MANAGER" ]; then
-        echo "[INFO]: 安装依赖包..."
-        local pkg_install_success=false
-        local pkg_attempt_range="1 2 3"
-
-        for pkg_attempt in $pkg_attempt_range; do
-            echo "[INFO]: 依赖包安装尝试 $pkg_attempt/3"
-            if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-                # 先检查依赖是否已齐全: 已齐全时无需访问包源, 避免包源不可达阻断安装
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed 2>/dev/null | grep -q "^$pkg " || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包已安装, 跳过包源更新"
-                    break
-                fi
-
-                echo "[INFO]: 更新opkg包列表..."
-                opkg update || continue
-                echo "[INFO]: 安装依赖包: $PACKAGES_TO_CHECK"
-                opkg install $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed | grep -q "^$pkg " || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包安装成功"
-                    break
-                fi
-            elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-                # 先检查依赖是否已齐全: 已齐全时无需访问包源, 避免包源不可达阻断安装
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info 2>/dev/null | grep -q "^$pkg$" || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包已安装, 跳过包源更新"
-                    break
-                fi
-
-                echo "[INFO]: 更新apk包列表..."
-                apk update || continue
-                echo "[INFO]: 安装依赖包: $PACKAGES_TO_CHECK"
-                apk add --no-cache $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info | grep -q "^$pkg$" || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: 所有依赖包安装成功"
-                    break
-                fi
-            fi
-        done
-
-        if ! $pkg_install_success; then
-            echo "[WARNING]: 部分依赖包安装失败"
-            echo "[WARNING]: 请手动安装: $PACKAGES_TO_CHECK"
-            echo "[WARNING]: 缺少依赖可能导致 tailscale 运行异常"
-        fi
-    else
-        echo "[WARNING]: 未检测到包管理器，请确保以下依赖已手动安装:"
-        echo "[WARNING]:   $PACKAGES_TO_CHECK"
-    fi
+    ensure_dependencies || echo "[WARNING]: 缺少依赖包 $PACKAGES_TO_CHECK"
 
     # 修改 init.d 脚本中的二进制路径（如果与默认不同）
     local initd_path="${install_path}"
@@ -2130,67 +2191,25 @@ cron_status() {
 }
 
 # 函数：下载器
-downloader() {
-    local attempt_range="1 2 3"
-    local attempt_timeout=20
-
-    local sha_file="/tmp/$TAILSCALE_FILE.sha256"
-    local target_file=""
-    local file_path=""
-
-    if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-        target_file="$TAILSCALE_FILE.ipk"
-        file_path="/tmp/$TAILSCALE_FILE.ipk"
-    elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-        target_file="$TAILSCALE_FILE.apk"
-        file_path="/tmp/$TAILSCALE_FILE.apk"
-    fi
-
-    echo "[INFO]: 开始下载tailscale包文件: $target_file"
-
-    for attempt_times in $attempt_range; do
-        echo "[INFO]: 下载尝试 $attempt_times/3"
-        if ! wget -cO "$file_path" "${AVAILABLE_URL_HEAD}/${DEVICE_TARGET}/$target_file"; then
-            if [ "$attempt_times" == "3" ]; then
-                echo "[ERROR]: $target_file 三次下载均失败，可能原因：网络连接异常或代理不可用"
-                echo "[ERROR]: 请检查网络连接后重新运行本脚本"
-                sleep 3
-                rm -f "$file_path" "$sha_file"
-                exit 1
+download_verified() {
+    local name="$1" kind="$2" output="$3"
+    local attempt digest sha="$output.sha256"
+    for attempt in 1 2 3; do
+        echo "[INFO]: 正在下载 $name ($attempt/3)"
+        if wget -O "$output" "${AVAILABLE_URL_HEAD}/${DEVICE_TARGET}/$name" && [ -s "$output" ] &&
+            wget -O "$sha" --timeout=20 "${AVAILABLE_URL_HEAD}/${DEVICE_TARGET}/$kind.sha256"; then
+            digest=$(tr -d '\r\n' < "$sha")
+            if echo "$digest" | grep -Eq '^[a-fA-F0-9]{64}$' &&
+                printf '%s  %s\n' "$digest" "$output" > "$sha" &&
+                sha256sum -c "$sha" >/dev/null 2>&1; then
+                rm -f "$sha"
+                return 0
             fi
-            echo "[INFO]: 下载失败，准备重试..."
-            continue
         fi
-
-        echo "[INFO]: 下载校验文件..."
-        if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-            wget -cO "$sha_file" --timeout="$attempt_timeout" "${AVAILABLE_URL_HEAD}/${DEVICE_TARGET}/ipk.sha256"
-        elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-            wget -cO "$sha_file" --timeout="$attempt_timeout" "${AVAILABLE_URL_HEAD}/${DEVICE_TARGET}/apk.sha256"
-        fi
-
-        printf '%s' "$(cat "$sha_file" | tr -d '\n\r')" > "$sha_file"
-        printf '  %s\n' "$file_path" >> "$sha_file"
-
-        echo "[INFO]: 验证文件完整性..."
-        if [ ! -s "$sha_file" ] || ! sha256sum -c "$sha_file" >/dev/null 2>&1; then
-            if [ "$attempt_times" == "3" ]; then
-                echo "[ERROR]: tailscale 文件三次下载均失败，可能原因：文件损坏或网络不稳定"
-                echo "[ERROR]: 请检查网络后重新运行本脚本"
-                sleep 3
-                rm -f "$file_path" "$sha_file"
-                exit 1
-            else
-                echo "[INFO]: tailscale 文件校验不通过，正在尝试重新下载..."
-                rm -f "$file_path" "$sha_file"
-                sleep 3
-            fi
-        else
-            echo "[INFO]: tailscale 文件校验通过!"
-            rm -f "$sha_file"
-            break
-        fi
+        rm -f "$output" "$sha"
     done
+    echo "[ERROR]: 下载或校验失败 $name"
+    return 1
 }
 
 # 函数：tailscale服务停止器

@@ -720,6 +720,230 @@ maybe_guard_install() {
     return "$grc"
 }
 
+installed_packages() {
+    case "$PACKAGE_MANAGER" in
+        opkg) opkg list-installed ;;
+        apk) apk info ;;
+        *) return 1 ;;
+    esac
+}
+
+ensure_dependencies() {
+    local packages pkg attempt ready
+    for attempt in 1 2 3 4; do
+        packages=$(installed_packages) || return 1
+        ready=true
+        for pkg in $PACKAGES_TO_CHECK; do
+            echo "$packages" | grep -Eq "^$pkg( |$)" || { ready=false; break; }
+        done
+        $ready && return 0
+        [ "$attempt" = 4 ] && return 1
+        echo "[INFO]: Installing dependencies ($attempt/3) $PACKAGES_TO_CHECK"
+        "$PACKAGE_MANAGER" update || continue
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg install $PACKAGES_TO_CHECK ;;
+            apk) apk add --no-cache $PACKAGES_TO_CHECK ;;
+        esac
+    done
+}
+
+# Keep the old service online through download, verification and backup.
+# All paths and traps below are private to the mode switch subshell.
+switch_install() (
+    mode="$1"
+    target=${2%/}
+    work=$(mktemp -d /tmp/tailscale-switch.XXXXXX) || exit 1
+    staged=""
+    changed=false
+    running=false
+    enabled=false
+    registered=false
+    trap 'switch_finish' EXIT
+    trap 'exit 130' INT TERM HUP
+
+    echo "[INFO]: Preparing mode switch to $mode"
+    avail=$(df -Pk "$target" 2>/dev/null | awk 'NR==2 {print $(NF-2)}')
+    [ "$avail" -ge "$(((TAILSCALE_FILE_SIZE + 1) * 1024))" ] 2>/dev/null || {
+        echo "[ERROR]: Insufficient space on $target"
+        exit 1
+    }
+
+    # Only fixed paths and the validated binary target enter the lists. Keep the old marker path separate.
+    set -f
+    bins="/usr/bin/tailscale /usr/bin/tailscaled /usr/sbin/tailscale /usr/sbin/tailscaled /tmp/tailscale /tmp/tailscaled $TAILSCALE_MODE_MARKER"
+    files="/etc/config/tailscale /etc/init.d/tailscale /etc/tailscale/tailscaled.state"
+    old_path=""
+    if [ -f "$TAILSCALE_MODE_MARKER" ]; then
+        old_path=$(sed -n 's/^binary://p' "$TAILSCALE_MODE_MARKER")
+        old_path=${old_path%/}
+    fi
+    if [ "$mode" = persistent ]; then
+        case "$PACKAGE_MANAGER" in
+            opkg) ext=ipk ;;
+            apk) ext=apk ;;
+            *) exit 1 ;;
+        esac
+        package="$work/$TAILSCALE_FILE.$ext"
+        download_verified "$TAILSCALE_FILE.$ext" "$ext" "$package" || exit 1
+        files="$files /etc/init.d/tailscale.apk-new /etc/init.d/tailscale.opkg-new"
+    else
+        # Stage the executable on the target filesystem for a rename at cutover.
+        staged=$(mktemp -d "$target/.tailscale-switch.XXXXXX") || exit 1
+        download_verified tailscaled bin "$staged/tailscaled" || exit 1
+        chmod 755 "$staged/tailscaled" || exit 1
+        mkdir -p "$work/etc/init.d" "$work/etc/config" || exit 1
+        binary_fetch_support_files "$work"
+        grep -q '/usr/sbin/tailscaled' "$work/etc/init.d/tailscale" || exit 1
+        if [ "$mode" = temp ]; then
+            cp "$0" "$work/install.sh" || exit 1
+            files="$files /usr/sbin/install.sh"
+        elif [ "$target" != /usr/sbin ]; then
+            bins="$bins $target/tailscale $target/tailscaled"
+            sed "s|/usr/sbin/tailscaled|$target/tailscaled|g" "$work/etc/init.d/tailscale" > "$work/init" &&
+                mv -f "$work/init" "$work/etc/init.d/tailscale" || exit 1
+        fi
+    fi
+
+    ensure_dependencies || { echo "[ERROR]: Dependency check failed"; exit 1; }
+    packages=$(installed_packages) || exit 1
+    echo "$packages" | grep -Eq '^tailscale( |$)' && registered=true
+    if [ "$mode" = persistent ]; then
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg --noaction install --force-reinstall "$package" ;;
+            apk) apk add --simulate --force-reinstall --allow-untrusted --force-overwrite "$package" ;;
+        esac || exit 1
+    elif $registered; then
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg --noaction remove tailscale ;;
+            apk) apk del --simulate tailscale ;;
+        esac || exit 1
+    fi
+
+    files="$bins $files"
+    for file in $files; do
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            [ -f "$file" ] || [ -L "$file" ] || exit 1
+            mkdir -p "$work/old${file%/*}" && cp -a "$file" "$work/old$file" || exit 1
+        fi
+    done
+
+    /etc/init.d/tailscale enabled >/dev/null 2>&1 && enabled=true
+    if pidof tailscaled >/dev/null 2>&1; then
+        running=true
+        /etc/init.d/tailscale stop || exit 1
+        for i in 1 2 3 4 5; do
+            pidof tailscaled >/dev/null 2>&1 || break
+            sleep 1
+        done
+        pidof tailscaled >/dev/null 2>&1 && exit 1
+    fi
+
+    changed=true
+    if [ "$mode" != persistent ] && $registered; then
+        switch_remove_package || exit 1
+    fi
+    rm -f $bins || exit 1
+    if [ "$mode" = persistent ]; then
+        rm -f /etc/init.d/tailscale.apk-new /etc/init.d/tailscale.opkg-new || exit 1
+        case "$PACKAGE_MANAGER" in
+            opkg) opkg install --force-reinstall "$package" ;;
+            apk) apk add --force-reinstall --allow-untrusted --force-overwrite "$package" ;;
+        esac || exit 1
+        for pending in /etc/init.d/tailscale.apk-new /etc/init.d/tailscale.opkg-new; do
+            if [ -f "$pending" ]; then
+                mv -f "$pending" /etc/init.d/tailscale || exit 1
+            fi
+        done
+    else
+        cp "$work/etc/init.d/tailscale" /etc/init.d/tailscale || exit 1
+        if [ -f "$work/etc/config/tailscale" ]; then
+            cp "$work/etc/config/tailscale" /etc/config/tailscale || exit 1
+        fi
+        mv "$staged/tailscaled" "$target/tailscaled" && ln -s tailscaled "$target/tailscale" || exit 1
+        if [ "$mode" = temp ]; then
+            printf '%s\n' "$TMP_TAILSCALE" > /usr/sbin/tailscale &&
+                printf '%s\n' "$TMP_TAILSCALED" > /usr/sbin/tailscaled &&
+                cp "$work/install.sh" /usr/sbin/install.sh &&
+                chmod 755 /usr/sbin/install.sh /usr/sbin/tailscale /usr/sbin/tailscaled || exit 1
+        else
+            echo "binary:$target" > "$TAILSCALE_MODE_MARKER" || exit 1
+            if [ "$target" != /usr/sbin ]; then
+                ln -s "$target/tailscaled" /usr/sbin/tailscaled &&
+                    ln -s "$target/tailscale" /usr/sbin/tailscale || exit 1
+            fi
+        fi
+    fi
+
+    # Package removal may also remove the configuration or node identity.
+    for file in /etc/config/tailscale /etc/tailscale/tailscaled.state; do
+        if [ -e "$work/old$file" ] || [ -L "$work/old$file" ]; then
+            if [ "$file" = /etc/config/tailscale ] || [ ! -f "$file" ]; then
+                mkdir -p "${file%/*}" && rm -f "$file" && cp -a "$work/old$file" "$file" || exit 1
+            fi
+        fi
+    done
+    [ -x /usr/sbin/tailscaled ] && [ -x /usr/sbin/tailscale ] &&
+        sh -n /etc/init.d/tailscale && chmod 755 /etc/init.d/tailscale || exit 1
+    check_tailscale_install_status
+    [ "$IS_TAILSCALE_INSTALLED" = true ] && [ "$TAILSCALE_INSTALL_STATUS" = "$mode" ] || exit 1
+    /etc/init.d/tailscale enable || exit 1
+    if ! pidof tailscaled >/dev/null 2>&1; then
+        /etc/init.d/tailscale start || exit 1
+    fi
+    sleep 3
+    pidof tailscaled >/dev/null 2>&1 || exit 1
+    changed=false
+    running=false
+    if [ -n "$old_path" ] && [ ! "$old_path" -ef /usr/sbin ] && [ ! "$old_path" -ef "$target" ]; then
+        rm -f "$old_path/tailscale" "$old_path/tailscaled"
+    fi
+    echo "[INFO]: Mode switch complete ($mode)"
+)
+
+switch_remove_package() {
+    case "$PACKAGE_MANAGER" in
+        opkg) opkg remove tailscale ;;
+        apk) apk del tailscale ;;
+    esac || return 1
+    packages=$(installed_packages) || return 1
+    ! echo "$packages" | grep -Eq '^tailscale( |$)'
+}
+
+switch_finish() {
+    local rc=$? file failed=false
+    trap '' INT TERM HUP
+    [ -z "$staged" ] || rm -rf "$staged"
+    if $changed; then
+        echo "[WARNING]: Restoring previous installation"
+        [ ! -x /etc/init.d/tailscale ] || /etc/init.d/tailscale stop 2>/dev/null
+        if [ "$mode" = persistent ] && ! $registered && installed_packages | grep -Eq '^tailscale( |$)'; then
+            switch_remove_package || failed=true
+        fi
+        rm -f $files || failed=true
+        for file in $files; do
+            if [ -e "$work/old$file" ] || [ -L "$work/old$file" ]; then
+                mkdir -p "${file%/*}" && cp -a "$work/old$file" "$file" || failed=true
+            fi
+        done
+        if $enabled; then
+            /etc/init.d/tailscale enable || failed=true
+        else
+            /etc/init.d/tailscale disable || failed=true
+        fi
+    fi
+    if $running && ! pidof tailscaled >/dev/null 2>&1; then
+        /etc/init.d/tailscale start || failed=true
+        sleep 2
+        pidof tailscaled >/dev/null 2>&1 || failed=true
+    fi
+    if $failed; then
+        echo "[ERROR]: Incomplete rollback. Backup retained at $work"
+    else
+        rm -rf "$work"
+    fi
+    [ "$rc" = 0 ] || echo "[ERROR]: Mode switch failed"
+}
+
 persistent_install() {
     local confirm2persistent_install=$1
     local silent_install=$2
@@ -752,32 +976,26 @@ persistent_install() {
         return "$guard_result"
     fi
 
-    # In a mode switch, stop the service first (the old CLI still exists so
-    # down/logout work), then clean up the old files
     if [ "$confirm2persistent_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: Stopping existing tailscale service..."
-        tailscale_stoper
-    fi
-
-    echo ""
-    clean_old_installation
-
-    if [ "$confirm2persistent_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: Cleaning temporary files..."
-        rm -rf /tmp/tailscale
-        rm -rf /tmp/tailscaled
-        rm -rf /usr/sbin/tailscale
-        rm -rf /usr/sbin/tailscaled
-        echo "[INFO]: Temporary file cleanup complete"
-        # Drop the stale package-manager entry, or a same-version reinstall
-        # would be skipped and leave no binaries
-        pkg_remove_tailscale
+        switch_install persistent /usr/sbin || exit 1
+        check_tailscale_install_status
+        if [ "$silent_install" != "true" ]; then
+            init "" "false"
+        fi
+        return 0
     fi
 
     echo ""
     echo "[INFO]: Persistent installation in progress..."
     echo "[INFO]: Starting tailscale file download..."
-    downloader
+    local ext
+    case "$PACKAGE_MANAGER" in
+        opkg) ext=ipk ;;
+        apk) ext=apk ;;
+        *) exit 1 ;;
+    esac
+    download_verified "$TAILSCALE_FILE.$ext" "$ext" "/tmp/$TAILSCALE_FILE.$ext" || exit 1
+    clean_old_installation
 
     # Stop the service before installing: the post-install start would otherwise run
     # --cleanup against the running daemon, wiping its addresses and firewall rules
@@ -981,24 +1199,13 @@ temp_install() {
         return "$guard_result"
     fi
 
-    # In a mode switch, stop the service first (the old CLI still exists so
-    # down/logout work), then clean up the old files
     if [ "$confirm2temp_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: Stopping existing tailscale service..."
-        tailscale_stoper
-    fi
-
-    echo ""
-    clean_old_installation
-
-    if [ "$confirm2temp_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: Cleaning persistent installation files..."
-        rm -rf /usr/sbin/tailscale
-        rm -rf /usr/sbin/tailscaled
-        echo "[INFO]: Persistent installation file cleanup complete"
-        # Drop the stale package-manager entry, or a same-version reinstall
-        # would be skipped and leave no binaries
-        pkg_remove_tailscale
+        switch_install temp /tmp || exit 1
+        check_tailscale_install_status
+        if [ "$silent_install" != "true" ]; then
+            init "" "false"
+        fi
+        return 0
     fi
 
     echo ""
@@ -1061,6 +1268,7 @@ temp_install() {
     done
 
     echo "[INFO]: Creating startup scripts..."
+    clean_old_installation
     echo "$TMP_TAILSCALE" > /usr/sbin/tailscale
     echo "$TMP_TAILSCALED" > /usr/sbin/tailscaled
     ln -sf /tmp/tailscaled /tmp/tailscale
@@ -1071,78 +1279,8 @@ temp_install() {
         chmod 755 /usr/sbin/install.sh 2>/dev/null || true
     fi
 
-    # Dependency packages (kmod-tun etc.) are required for temp installs too;
-    # keep CLI and menu installs consistent
-    if [ "$PACKAGE_MANAGER" = "opkg" ] || [ "$PACKAGE_MANAGER" = "apk" ]; then
-        echo "[INFO]: Installing dependency packages..."
-        local pkg_install_success=false
-        local pkg_attempt_range="1 2 3"
-
-        for pkg_attempt in $pkg_attempt_range; do
-            echo "[INFO]: Dependency package installation attempt $pkg_attempt/3"
-            if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-                # Check first: if everything is installed, no package source
-                # access is needed and an unreachable source must not block it
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed 2>/dev/null | grep -q "^$pkg " || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages already installed, skipping source update"
-                    break
-                fi
-
-                echo "[INFO]: Updating opkg package list..."
-                opkg update || continue
-                echo "[INFO]: Installing dependency packages: $PACKAGES_TO_CHECK"
-                opkg install $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed | grep -q "^$pkg " || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages installed successfully"
-                    break
-                fi
-            elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-                # Check first: if everything is installed, no package source
-                # access is needed and an unreachable source must not block it
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info 2>/dev/null | grep -q "^$pkg$" || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages already installed, skipping source update"
-                    break
-                fi
-
-                echo "[INFO]: Updating apk package list..."
-                apk update || continue
-                echo "[INFO]: Installing dependency packages: $PACKAGES_TO_CHECK"
-                apk add --no-cache $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info | grep -q "^$pkg$" || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages installed successfully"
-                    break
-                fi
-            fi
-        done
-
-        if ! $pkg_install_success; then
-            echo "[ERROR]: Dependency package installation failed after 3 retries, possible causes: network connection issues or package source unavailable"
-            exit 1
-        fi
+    if [ -n "$PACKAGE_MANAGER" ]; then
+        ensure_dependencies || { echo "[ERROR]: Dependency check failed"; exit 1; }
     fi
 
     echo "[INFO]: Setting file permissions..."
@@ -1269,7 +1407,8 @@ validate_install_path() {
 # existing script and break service startup
 binary_fetch_support_files() {
     local attempt_timeout=20
-    local dl_tmp="/tmp/tailscale-support.download"
+    local root="${1:-}"
+    local dl_tmp="${root:-/tmp}/tailscale-support.download"
     local attempt_times
 
     echo "[INFO]: Downloading configuration files and init scripts..."
@@ -1288,12 +1427,12 @@ binary_fetch_support_files() {
             sleep 2
         done
         if [ "$cfg_ok" = "true" ] \
-            && cp "$dl_tmp" "/etc/config/tailscale.new" 2>/dev/null \
-            && [ -s "/etc/config/tailscale.new" ] \
-            && mv -f "/etc/config/tailscale.new" "/etc/config/tailscale" 2>/dev/null; then
+            && cp "$dl_tmp" "${root}/etc/config/tailscale.new" 2>/dev/null \
+            && [ -s "${root}/etc/config/tailscale.new" ] \
+            && mv -f "${root}/etc/config/tailscale.new" "${root}/etc/config/tailscale" 2>/dev/null; then
             rm -f "$dl_tmp"
         else
-            rm -f "$dl_tmp" "/etc/config/tailscale.new"
+            rm -f "$dl_tmp" "${root}/etc/config/tailscale.new"
             echo "[ERROR]: Config download failed, aborting the update"
             exit 1
         fi
@@ -1304,14 +1443,14 @@ binary_fetch_support_files() {
         rm -f "$dl_tmp"
         if wget -O "$dl_tmp" --timeout="$attempt_timeout" "${TAILSCALE_URL}/${DEVICE_TARGET}/tailscale.init" \
             && [ -s "$dl_tmp" ] && sh -n "$dl_tmp" 2>/dev/null; then
-            if cp "$dl_tmp" "/etc/init.d/tailscale.new" 2>/dev/null \
-                && [ -s "/etc/init.d/tailscale.new" ] \
-                && mv -f "/etc/init.d/tailscale.new" "/etc/init.d/tailscale" 2>/dev/null; then
-                chmod +x "/etc/init.d/tailscale" 2>/dev/null || true
+            if cp "$dl_tmp" "${root}/etc/init.d/tailscale.new" 2>/dev/null \
+                && [ -s "${root}/etc/init.d/tailscale.new" ] \
+                && mv -f "${root}/etc/init.d/tailscale.new" "${root}/etc/init.d/tailscale" 2>/dev/null; then
+                chmod +x "${root}/etc/init.d/tailscale" 2>/dev/null || true
                 rm -f "$dl_tmp"
                 return 0
             fi
-            rm -f "/etc/init.d/tailscale.new"
+            rm -f "${root}/etc/init.d/tailscale.new"
         fi
         rm -f "$dl_tmp"
         sleep 2
@@ -1597,27 +1736,13 @@ binary_install() {
         return "$guard_result"
     fi
 
-    # In a mode switch, stop the service first (the old CLI still exists so
-    # down/logout work), then clean up the old files
     if [ "$confirm2binary_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: Stopping existing tailscale service..."
-        tailscale_stoper
-    fi
-
-    echo ""
-    # Same-mode updates keep the old binary until the verified atomic replace;
-    # a failed download leaves the previous program working (cleanup only on switch)
-    if [ "$confirm2binary_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        clean_old_installation
-    fi
-
-    if [ "$confirm2binary_install" = "true" ] || [ "${TS_FROM_MODE:-false}" = "true" ]; then
-        echo "[INFO]: Cleaning old installation files..."
-        rm -rf /tmp/tailscale /tmp/tailscaled
-        echo "[INFO]: Cleanup complete"
-        # Drop the stale package-manager entry, or a same-version reinstall
-        # would be skipped and leave no binaries
-        pkg_remove_tailscale
+        switch_install binary "$install_path" || exit 1
+        check_tailscale_install_status
+        if [ "$silent_install" != "true" ]; then
+            init "" "false"
+        fi
+        return 0
     fi
 
     echo ""
@@ -1694,82 +1819,7 @@ binary_install() {
         ln -sf "${install_path}/tailscale" "/usr/sbin/tailscale" 2>/dev/null || true
     fi
 
-    # Install dependency packages (if package manager available)
-    if [ -n "$PACKAGE_MANAGER" ]; then
-        echo "[INFO]: Installing dependency packages..."
-        local pkg_install_success=false
-        local pkg_attempt_range="1 2 3"
-
-        for pkg_attempt in $pkg_attempt_range; do
-            echo "[INFO]: Dependency package installation attempt $pkg_attempt/3"
-            if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-                # Check first: if everything is installed, no package source
-                # access is needed and an unreachable source must not block it
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed 2>/dev/null | grep -q "^$pkg " || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages already installed, skipping source update"
-                    break
-                fi
-
-                echo "[INFO]: Updating opkg package list..."
-                opkg update || continue
-                echo "[INFO]: Installing dependency packages: $PACKAGES_TO_CHECK"
-                opkg install $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    opkg list-installed | grep -q "^$pkg " || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages installed successfully"
-                    break
-                fi
-            elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-                # Check first: if everything is installed, no package source
-                # access is needed and an unreachable source must not block it
-                local deps_ready=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info 2>/dev/null | grep -q "^$pkg$" || { deps_ready=false; break; }
-                done
-                if $deps_ready; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages already installed, skipping source update"
-                    break
-                fi
-
-                echo "[INFO]: Updating apk package list..."
-                apk update || continue
-                echo "[INFO]: Installing dependency packages: $PACKAGES_TO_CHECK"
-                apk add --no-cache $PACKAGES_TO_CHECK || continue
-
-                local all_installed=true
-                for pkg in $PACKAGES_TO_CHECK; do
-                    apk info | grep -q "^$pkg$" || { all_installed=false; break; }
-                done
-
-                if $all_installed; then
-                    pkg_install_success=true
-                    echo "[INFO]: All dependency packages installed successfully"
-                    break
-                fi
-            fi
-        done
-
-        if ! $pkg_install_success; then
-            echo "[WARNING]: Some dependency packages failed to install"
-            echo "[WARNING]: Please manually install: $PACKAGES_TO_CHECK"
-            echo "[WARNING]: Missing dependencies may cause tailscale to malfunction"
-        fi
-    else
-        echo "[WARNING]: No package manager detected, please ensure the following dependencies are manually installed:"
-        echo "[WARNING]:   $PACKAGES_TO_CHECK"
-    fi
+    ensure_dependencies || echo "[WARNING]: Missing dependencies $PACKAGES_TO_CHECK"
 
     # Update binary path in init.d script if different from default
     local initd_path="${install_path}"
@@ -2166,68 +2216,25 @@ binary_install_menu() {
 }
 
 # Function: Downloader
-downloader() {
-    local attempt_range="1 2 3"
-    local attempt_timeout=20
-
-    local sha_file="/tmp/$TAILSCALE_FILE.sha256"
-    local target_file=""
-    local file_path=""
-
-    if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-        target_file="$TAILSCALE_FILE.ipk"
-        file_path="/tmp/$TAILSCALE_FILE.ipk"
-    elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-        target_file="$TAILSCALE_FILE.apk"
-        file_path="/tmp/$TAILSCALE_FILE.apk"
-    fi
-
-    echo "[INFO]: Starting tailscale package file download: $target_file"
-
-    for attempt_times in $attempt_range; do
-        echo "[INFO]: Download attempt $attempt_times/3"
-        if ! wget -cO "$file_path" "${TAILSCALE_URL}/${DEVICE_TARGET}/$target_file"; then
-            if [ "$attempt_times" == "3" ]; then
-                echo "[ERROR]: $target_file failed to download three times, possible causes: network connection issues"
-                echo "[ERROR]: Please check the network connection and run the script again"
-                sleep 3
-                rm -f "$file_path" "$sha_file"
-                exit 1
+download_verified() {
+    local name="$1" kind="$2" output="$3"
+    local attempt digest sha="$output.sha256"
+    for attempt in 1 2 3; do
+        echo "[INFO]: Downloading $name ($attempt/3)"
+        if wget -O "$output" "${TAILSCALE_URL}/${DEVICE_TARGET}/$name" && [ -s "$output" ] &&
+            wget -O "$sha" --timeout=20 "${TAILSCALE_URL}/${DEVICE_TARGET}/$kind.sha256"; then
+            digest=$(tr -d '\r\n' < "$sha")
+            if echo "$digest" | grep -Eq '^[a-fA-F0-9]{64}$' &&
+                printf '%s  %s\n' "$digest" "$output" > "$sha" &&
+                sha256sum -c "$sha" >/dev/null 2>&1; then
+                rm -f "$sha"
+                return 0
             fi
-            echo "[INFO]: Download failed, preparing to retry..."
-            continue
         fi
-
-        echo "[INFO]: Downloading checksum file..."
-        if [ "$PACKAGE_MANAGER" = "opkg" ]; then
-            wget -cO "$sha_file" --timeout="$attempt_timeout" "${TAILSCALE_URL}/${DEVICE_TARGET}/ipk.sha256"
-        elif [ "$PACKAGE_MANAGER" = "apk" ]; then
-            wget -cO "$sha_file" --timeout="$attempt_timeout" "${TAILSCALE_URL}/${DEVICE_TARGET}/apk.sha256"
-        fi
-
-        printf '%s' "$(cat "$sha_file" | tr -d '\n\r')" > "$sha_file"
-
-        printf '  %s\n' "$file_path" >> "$sha_file"
-
-        echo "[INFO]: Verifying file integrity..."
-        if [ ! -s "$sha_file" ] || ! sha256sum -c "$sha_file" >/dev/null 2>&1; then
-            if [ "$attempt_times" == "3" ]; then
-                echo "[ERROR]: Tailscale file failed to download three times, possible causes: file corruption or unstable network"
-                echo "[ERROR]: Please check the network and run the script again"
-                sleep 3
-                rm -f "$file_path" "$sha_file"
-                exit 1
-            else
-                echo "[INFO]: Tailscale file verification failed, attempting to re-download..."
-                rm -f "$file_path" "$sha_file"
-                sleep 3
-            fi
-        else
-            echo "[INFO]: Tailscale file verification passed!"
-            rm -f "$sha_file"
-            break
-        fi
+        rm -f "$output" "$sha"
     done
+    echo "[ERROR]: Download or checksum verification failed for $name"
+    return 1
 }
 
 # Function: Tailscale Service Stopper
