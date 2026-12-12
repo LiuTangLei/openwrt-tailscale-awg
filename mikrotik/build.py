@@ -12,8 +12,8 @@ OUT = HERE / "out"
 SOURCE = "https://github.com/LiuTangLei/tailscale.git"
 # Resolved from the public core tag by
 # .github/scripts/resolve_core_source.py before the release build.
-VERSION = "1.106.4-r3"
-REV = "2e4922239a11e615c33896c3d2df609cd5b3ca81"
+VERSION = "1.106.4-r4"
+REV = "fa57a5b44d5da9f92d05ec112da53b6282712a62"
 KEEP = set("""
     bakedroots dns health ipnbus nattraversal osrouter peerapiclient
     udptransport unixsocketidentity useexitnode useroutes tailnetlock portmapper

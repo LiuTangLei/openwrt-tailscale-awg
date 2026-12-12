@@ -54,9 +54,9 @@ class ReleaseMetadataTests(unittest.TestCase):
         makefile = Path(__file__).resolve().parents[2] / "package/tailscale/Makefile"
         package = read_package(makefile.read_text(), allow_pending=True)
         self.assertEqual(package["version"], "1.106.4")
-        self.assertEqual(package["release"], "2")
-        self.assertEqual(package["source_tag"], "v1.106.4-r3")
-        self.assertEqual(package["release_tag"], "v1.106.4-r2")
+        self.assertEqual(package["release"], "3")
+        self.assertEqual(package["source_tag"], "v1.106.4-r4")
+        self.assertEqual(package["release_tag"], "v1.106.4-r3")
 
 
 if __name__ == "__main__":

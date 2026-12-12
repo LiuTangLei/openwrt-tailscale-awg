@@ -25,7 +25,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
 Set `TEST_SHELL=/usr/bin/dash` for the second shell round (Alpine's path).
 Set `TS_ASUS_PREVIOUS_RELEASE_DIR` to a read-only directory containing the
 previously published manager, ARM64 gzip and manifest from the same release.
-For `v1.106.4-r2`, use the `v1.106.4-r1` assets. This runs both the failed
+For `v1.106.4-r3`, use the `v1.106.4-r2` assets. This runs both the failed
 activation and bootstrap upgrade tests, verifying the running commit even
 when the base version is unchanged. Without this fixture both tests skip.
 
