@@ -701,12 +701,14 @@ esac
         if not fixture:
             self.skipTest('set TS_ASUS_PREVIOUS_RELEASE_DIR to the published v1.104.7 ARM64 assets')
         fixture = Path(fixture)
-        archive = fixture / 'tailscale-asus-v1.104.7-arm64.gz'
+        archive, = fixture.glob('tailscale-asus-v*-arm64.gz')
+        old_release = archive.name[len('tailscale-asus-'):-len('-arm64.gz')]
+        self.assertNotEqual(old_release, RELEASE)
         subprocess.run([SHELL, str(fixture / 'tailscale-asus'), 'install', '--platform', 'stock',
                         '--bundle', str(archive), '--manifest', str(archive.with_suffix('.gz.manifest'))],
                        env=ENV, capture_output=True, check=True, timeout=60)
         previous = current()
-        self.assertEqual(previous, 'v1.104.7-arm64')
+        self.assertEqual(previous, f'{old_release}-arm64')
         identity = sha(HOME / 'state/tailscaled.state')
         self.bootstrap(args=('--no-menu',))
         self.assertEqual(current(), f'{RELEASE}-arm64')
@@ -783,6 +785,25 @@ esac
         self.assertEqual(current(), old)
         self.assertEqual((HOME / 'previous').read_text().strip(), candidate)
         self.assertFalse((HOME / 'pending').exists())
+        self.assertIn('running', command('status'))
+
+
+    def test_39_low_rollback_ram_does_not_stop_daemon(self):
+        install()
+        install(make_bundle('v1.104.8'))
+        pid = (RUN / 'daemon.pid').read_text()
+        fake_df = Path('/usr/sbin/df')
+        self.assertFalse(fake_df.exists())
+        fake_df.write_text('#!/bin/sh\necho "tmpfs 1024 1024 0 100% /tmp"\n')
+        fake_df.chmod(0o755)
+        try:
+            self.assertIn('insufficient RAM', command('rollback', expected=1))
+        finally:
+            fake_df.unlink()
+        self.assertEqual(current(), 'v1.104.8-arm64')
+        self.assertEqual((RUN / 'daemon.pid').read_text(), pid)
+        self.assertFalse((HOME / 'pending').exists())
+        self.assertFalse(list(RUN.glob('rollback.*')))
         self.assertIn('running', command('status'))
 
 
