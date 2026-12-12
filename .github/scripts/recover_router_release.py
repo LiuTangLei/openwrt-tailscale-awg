@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the exact successful SDK matrix plus an independently qualified ASUS draft."""
+"""Publish a verified router release, or finish a public release whose feed/main lag."""
 import hashlib
 import html
 import json
@@ -110,6 +110,41 @@ def match_uploaded(asset, path):
             "Uploaded asset mismatch: " + path.name)
 
 
+def validate_complete_assets(assets, expected):
+    """Require the exact asset set and every uploaded digest, without uploading."""
+    require(set(assets) == set(expected), "Uploaded release is incomplete")
+    for name, path in expected.items():
+        match_uploaded(assets[name], path)
+
+
+def tag_commit(tag):
+    """Resolve an annotated or lightweight tag to its commit."""
+    target = api("git/ref/tags/" + tag)["object"]
+    if target["type"] == "tag":
+        target = api("git/tags/" + target["sha"])["object"]
+    require(target["type"] == "commit", "Release tag does not resolve to a commit")
+    return target["sha"]
+
+
+def require_latest(latest, tag, release_id):
+    require(latest["id"] == int(release_id) and latest["tag_name"] == tag and
+            not latest["draft"] and not latest["prerelease"],
+            "Recovery target is not the current public Latest release")
+
+
+def release_mode(release, latest, tag, release_id, head, resolved_commit):
+    """Return 'publish' for a draft or 'finish' for an already public release."""
+    require(release["tag_name"] == tag and not release["prerelease"],
+            "Release identity mismatch")
+    if release["draft"]:
+        require(release["target_commitish"] == head,
+                "Release draft targets a different commit")
+        return "publish"
+    require(resolved_commit == head, "Release tag resolves to a different commit")
+    require_latest(latest, tag, release_id)
+    return "finish"
+
+
 def verify_asus_draft(release_id, assets, directory, package, sdk_names):
     tag = package["release_tag"]
     names = {"ASUS-LICENSE", "ASUS-LICENSE.tailscale", "ASUS-NOTICE", "ASUS-README.md",
@@ -140,7 +175,12 @@ def verify_asus_draft(release_id, assets, directory, package, sdk_names):
     return {name: directory / name for name in names}
 
 
-def deploy_feed(artifacts, package, date, tmp):
+def verify_public_target(tag, release_id, head):
+    require_latest(api("releases/latest"), tag, release_id)
+    require(tag_commit(tag) == head, "Published tag no longer matches this commit")
+
+
+def deploy_feed(artifacts, package, date, tmp, release_id, head):
     feed = tmp / "feed"
     run("git", "fetch", "--no-tags", "--depth=1", "origin", "feed", capture=False)
     run("git", "worktree", "add", "--detach", str(feed), "FETCH_HEAD", capture=False)
@@ -181,9 +221,17 @@ def deploy_feed(artifacts, package, date, tmp):
             run("git", "-c", "user.name=github-actions[bot]", "-c",
                 "user.email=41898282+github-actions[bot]@users.noreply.github.com",
                 "commit", "-m", "Update qualified feed: " + tag, cwd=feed, capture=False)
+            verify_public_target(tag, release_id, head)
             run("git", "push", "origin", "HEAD:feed", cwd=feed, capture=False)
     finally:
         run("git", "worktree", "remove", "--force", str(feed), capture=False)
+
+
+def publish_main(head, main_commit):
+    """Fast-forward main, or leave it alone when a previous attempt completed."""
+    if main_commit == head:
+        return
+    run("git", "push", "origin", "HEAD:main", capture=False)
 
 
 def main(run_id, release_id):
@@ -201,11 +249,15 @@ def main(run_id, release_id):
                     "package", "build_scripts", "asus", "feed_template"),
             "SDK inputs or ASUS source changed since the original run")
     release = api(f"releases/{release_id}")
-    require(release["tag_name"] == tag and release["target_commitish"] == head and
-            not release["prerelease"], "Release draft identity mismatch")
-    require(release["draft"], "Release is already public; refuse to change it")
+    public = not release["draft"]
+    mode = release_mode(release, api("releases/latest") if public else None,
+                        tag, release_id, head, tag_commit(tag) if public else None)
+    if mode == "finish":
+        require(api("releases/tags/" + tag)["id"] == int(release_id),
+                "Another release owns the published tag")
     run("git", "fetch", "--no-tags", "--depth=64", "origin", "main", capture=False)
-    run("git", "merge-base", "--is-ancestor", "FETCH_HEAD", head, capture=False)
+    main_commit = run("git", "rev-parse", "FETCH_HEAD")
+    run("git", "merge-base", "--is-ancestor", main_commit, head, capture=False)
     with tempfile.TemporaryDirectory(prefix="router-release-") as temp:
         tmp = Path(temp)
         sdk = tmp / "sdk"
@@ -224,20 +276,28 @@ def main(run_id, release_id):
             if name in assets:
                 match_uploaded(assets[name], dst)
         pending = [str(p) for name, p in expected.items() if name not in assets]
-        # gh release upload resolves the draft via the authenticated release list.
-        # Never pass --clobber or replace an existing uploaded asset.
-        if pending:
-            run("gh", "release", "upload", tag, "-R", REPO, *pending, capture=False)
-        actual = release_assets(release_id)
-        require(set(actual) == set(expected), "Uploaded release is incomplete")
-        for name, path in expected.items():
-            match_uploaded(actual[name], path)
-        api(f"releases/{release_id}", "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=true")
-        latest = api("releases/latest")
-        require(latest["id"] == int(release_id) and not latest["draft"], "Latest verification failed")
-        deploy_feed(sdk, package, run_data["createdAt"], tmp)
-        run("git", "push", "origin", "HEAD:main", capture=False)
-        print(f"Published {tag}: {len(packages)} SDK packages + {len(expected)-len(packages)} ASUS assets")
+        if mode == "publish":
+            # gh release upload resolves the draft via the authenticated release list.
+            # Never pass --clobber or replace an existing uploaded asset.
+            if pending:
+                run("gh", "release", "upload", tag, "-R", REPO, *pending, capture=False)
+            actual = release_assets(release_id)
+            validate_complete_assets(actual, expected)
+            api(f"releases/{release_id}", "--method", "PATCH", "-F", "draft=false",
+                "-f", "make_latest=true")
+        else:
+            require(not pending, "Published release is missing assets; refusing to modify it")
+            validate_complete_assets(assets, expected)
+        # Re-read Latest immediately before each push. The build and asset
+        # verification can take long enough for a newer release to appear.
+        deploy_feed(sdk, package, run_data["createdAt"], tmp, release_id, head)
+        verify_public_target(tag, release_id, head)
+        publish_main(head, main_commit)
+        if mode == "publish":
+            print(f"Published {tag}: {len(packages)} SDK packages + "
+                  f"{len(expected)-len(packages)} ASUS assets")
+        else:
+            print(f"Completed feed and main for public {tag}; assets left unchanged")
 
 
 if __name__ == "__main__":

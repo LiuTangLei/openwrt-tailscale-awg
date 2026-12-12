@@ -221,3 +221,9 @@ ASUS pins, and incorrect uploaded digests. It publishes the complete
 release, deploys the same SDK artifacts to the feed, and fast-forwards main.
 It does not replace existing public assets. Physical-router and memory-budget
 qualification are separate from build and container regression tests.
+
+If the release was already published but the feed or main step failed, rerun
+the command with the same IDs. The public release must still be Latest, its tag must resolve to the recovery commit, and every asset
+must already match its expected size and SHA-256. Missing or different assets
+stop recovery. The job checks Latest again before each push. Repeating the command after feed and main are current creates no
+extra commits.

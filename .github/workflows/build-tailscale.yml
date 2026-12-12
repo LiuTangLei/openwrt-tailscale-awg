@@ -14,7 +14,7 @@ on:
         type: string
         default: ''
       recover_draft_id:
-        description: ID of the verified ASUS release draft for recovery
+        description: ID of the verified ASUS draft or current public release
         required: false
         type: string
         default: ''
@@ -815,7 +815,7 @@ jobs:
               draft: false, make_latest: release.prerelease ? 'false' : 'true'});
 
   recover:
-    name: Publish verified SDK artifacts and qualified ASUS draft
+    name: Publish verified router assets or complete feed and main
     if: ${{ inputs.publish && !inputs.prerelease && inputs.recover_run_id && inputs.recover_draft_id }}
     runs-on: ubuntu-latest
     permissions:
