@@ -26,7 +26,7 @@ def read_package(text, allow_pending=False):
         raise ValueError("PKG_VERSION must be the base core version")
     if re.fullmatch(r"[1-9]\d*", release) is None:
         raise ValueError("Invalid package revision")
-    if re.fullmatch("v" + re.escape(version) + r"(?:-r[1-9]\d*)?", source) is None:
+    if source != "v" + version:
         raise ValueError("Core source must match the package base version")
     pending = commit == PENDING
     if pending:
@@ -40,7 +40,7 @@ def read_package(text, allow_pending=False):
         raise ValueError("Core source must pin the archive SHA-256")
     return dict(version=version, release=release, source_tag=source,
                 source_commit=commit, archive_hash=archive_hash,
-                release_tag=f"v{version}-r{release}", pending=pending)
+                release_tag=source, pending=pending)
 
 
 def release_tag(package, preview=False, run_id="", attempt=""):

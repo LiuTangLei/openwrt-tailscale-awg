@@ -13,12 +13,8 @@ test -n "$core" && test -n "$version"
 [[ "$core" =~ ^[0-9a-f]{40}$ && "$core" != 0000000000000000000000000000000000000000 ]] || {
     echo "Invalid pinned core commit" >&2; exit 1;
 }
-case "$source_version" in
-    "v${version}"|"v${version}-r"*) ;;
-    *) echo "Source/package base version mismatch" >&2; exit 1;;
-esac
-[[ "$source_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-r[1-9][0-9]*)?$ ]] || {
-    echo "Invalid source tag" >&2; exit 1;
+[[ "$source_version" == "v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+    echo "Source tag must match the package version" >&2; exit 1;
 }
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

@@ -78,10 +78,16 @@ class AsusReleaseTests(unittest.TestCase):
 
     def test_release_tag_must_match_the_package_base_version(self):
         import release
-        self.assertIsNotNone(release.RELEASE_RE.fullmatch("v1.106.4-r1"))
-        self.assertIsNotNone(release.RELEASE_RE.fullmatch("v1.106.4"))
-        self.assertIsNone(release.RELEASE_RE.fullmatch("v1.106.4-r0"))
-        self.assertIsNone(release.RELEASE_RE.fullmatch("v1.104.7-r1"))
+        from unittest.mock import patch
+        import contextlib
+        import io
+        for tag in (f"v{release.VERSION}-r1", "v1.104.7"):
+            with self.subTest(tag=tag), patch.object(sys, "argv", [
+                    "release.py", "--source", ".", "--release", tag
+            ]), contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit):
+                    release.main()
+                self.assertIn(f"use v{release.VERSION}", errors.getvalue())
 
 
 if __name__ == "__main__":

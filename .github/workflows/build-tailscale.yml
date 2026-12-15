@@ -78,7 +78,7 @@ jobs:
                 if (error.status === 404) continue;
                 throw error;
               }
-              throw new Error(`Refusing to replace ${process.env.RELEASE_TAG}; use a new package revision`);
+              throw new Error(`Refusing to replace ${process.env.RELEASE_TAG}; use a new upstream version`);
             }
       # ----------------- UPX -----------------
       - name: Check Latest UPX Version

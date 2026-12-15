@@ -72,14 +72,9 @@ def pin_installer(text, release, manager_sha, manifest_shas):
     return text
 
 
-def build_payload(source, payload, release, arch, go, jobs, output):
+def build_payload(source, release, arch, go, jobs, output):
     binary = output / ("tailscaled-" + arch)
     archive = output / ("tailscale-asus-" + release + "-" + arch + ".gz")
-    if payload:
-        shutil.copyfile(payload, archive)
-        with gzip.open(archive, "rb") as src, binary.open("wb") as dst:
-            shutil.copyfileobj(src, dst)
-        return binary, archive
     source = source.resolve()
     if run(["git", "rev-parse", "HEAD"], cwd=source) != CORE:
         raise SystemExit(f"source must be the qualified {CORE_TAG} commit")
@@ -151,9 +146,7 @@ def copy_common(output):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    source_group = p.add_mutually_exclusive_group(required=True)
-    source_group.add_argument("--source", type=Path)
-    source_group.add_argument("--payload", type=Path, help="reuse the published core gzip for a package revision")
+    p.add_argument("--source", type=Path, required=True)
     p.add_argument("--release", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--arch", choices=("arm64", "armv7"), default="arm64")
@@ -163,10 +156,8 @@ def main():
     require_core()
     if args.jobs < 1:
         p.error("--jobs must be positive")
-    if not re.fullmatch(re.escape(f"v{VERSION}") + r"(-r[1-9][0-9]*)?", args.release):
-        p.error(f"use v{VERSION} or a package rebuild tag such as v{VERSION}-r1")
-    if args.payload and args.release == f"v{VERSION}":
-        p.error("--payload is for package revisions")
+    if args.release != f"v{VERSION}":
+        p.error(f"use {CORE_TAG}")
     if f"\nRELEASE={args.release}\n" not in (ROOT / "install.sh").read_text():
         p.error("bootstrap installer must pin the requested release")
     if f"\nMANAGER_SHA256={digest(ROOT / 'tailscale-asus')}\n" not in (ROOT / "install.sh").read_text():
@@ -175,7 +166,7 @@ def main():
         p.error("use the qualified Go 1.27.4 toolchain")
     args.output.mkdir(parents=True, exist_ok=True)
     output = args.output.resolve()
-    binary, archive = build_payload(args.source, args.payload, args.release,
+    binary, archive = build_payload(args.source, args.release,
                                     args.arch, args.go, args.jobs, output)
     info = verify_binary(binary, args.arch, args.go)
     (output / f"build-info-{args.arch}.txt").write_text(info + "\n")

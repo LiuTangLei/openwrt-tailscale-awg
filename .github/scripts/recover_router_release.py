@@ -76,7 +76,7 @@ def verify_report(path, package, makefile):
 
 def validate_sdk(directory, arches, package, makefile):
     require({p.name for p in directory.iterdir()} == arches, "Artifact architecture set mismatch")
-    version = package["release_tag"][1:]
+    version = f"{package['version']}-r{package['release']}"
     result = []
     for arch in sorted(arches):
         d = directory / arch

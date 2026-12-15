@@ -2,7 +2,7 @@
 """Resolve a public qualified core tag into the router package pins.
 
 The core tag is intentionally not assumed to exist. Run this only after the
-qualified tag (for example v1.106.4-r2) is public. It reads the tag's peeled
+qualified tag (for example v1.106.6) is public. It reads the tag's peeled
 commit, downloads the exact codeload archive, hashes it, reads the transport
 versions from that archive's go.mod, and optionally rewrites the package
 Makefile, MikroTik source pin and version record. No release or push is made.
@@ -18,7 +18,7 @@ import tarfile
 import urllib.request
 
 
-TAG_RE = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-r([1-9]\d*))?$")
+TAG_RE = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 MODULES = ("PKG_WIREGUARD_VERSION", "PKG_QUIC_VERSION", "PKG_UTLS_VERSION")
 
@@ -26,10 +26,8 @@ MODULES = ("PKG_WIREGUARD_VERSION", "PKG_QUIC_VERSION", "PKG_UTLS_VERSION")
 def tag_identity(tag):
     match = TAG_RE.fullmatch(tag)
     if match is None:
-        raise ValueError("Expected a qualified core tag vX.Y.Z or vX.Y.Z-rN: " + tag)
-    major, minor, patch, revision = match.groups()
-    version = f"{int(major)}.{int(minor)}.{int(patch)}"
-    return version, int(revision or 0)
+        raise ValueError("Expected a qualified core tag vX.Y.Z: " + tag)
+    return tag[1:]
 
 
 def field(text, name, separator=":="):
@@ -122,7 +120,7 @@ def go_mod_from_tarball(data):
 
 
 def update_makefile(text, tag, commit, digest, versions):
-    version, _ = tag_identity(tag)
+    version = tag_identity(tag)
     if field(text, "PKG_VERSION") != version:
         raise ValueError("PKG_VERSION does not match the core tag base version")
     changes = {
@@ -151,7 +149,7 @@ def update_version_file(text, tag, commit):
 
 
 def inspect(makefile, tag, commit, digest, versions):
-    version, _ = tag_identity(tag)
+    version = tag_identity(tag)
     problems = []
     expected = {
         "PKG_VERSION": version,
@@ -182,7 +180,7 @@ def main():
 
     makefile_text = args.makefile.read_text()
     tag = args.tag or field(makefile_text, "PKG_SOURCE_VERSION")
-    version, revision = tag_identity(tag)
+    version = tag_identity(tag)
     if field(makefile_text, "PKG_VERSION") != version:
         raise SystemExit("PKG_VERSION does not match the core tag base version")
 
@@ -203,7 +201,6 @@ def main():
     result = {
         "tag": tag,
         "version": version,
-        "revision": revision,
         "commit": commit,
         "sha256": digest,
         "modules": modules,
@@ -213,7 +210,7 @@ def main():
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print(f"Core tag: {tag} (base {version}, revision {revision})")
+        print(f"Core tag: {tag}")
         print(f"Commit: {commit}")
         print(f"Tarball sha256: {digest}")
         for name in MODULES:

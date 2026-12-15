@@ -11,8 +11,7 @@ spec.loader.exec_module(version)
 
 class CoreVersionTests(unittest.TestCase):
     def test_stable_tags(self):
-        self.assertEqual(version.parse_tag("v1.106.4"), (1, 106, 4, 0))
-        self.assertEqual(version.parse_tag("v1.106.4-r12"), (1, 106, 4, 12))
+        self.assertEqual(version.parse_tag("v1.106.4"), (1, 106, 4))
 
     def test_reject_other_release_names(self):
         for tag in ("v1.106.4-pre", "mikrotik-v1.106.4-r1", "v1.106.4-r0", "v1.106.4-r01", "v01.106.4", "1.106.4", "v1.106.4-r1-files", "v1.106.4\n"):
@@ -23,11 +22,7 @@ class CoreVersionTests(unittest.TestCase):
         cases = [
             ("v1.104.7", "v1.104.7", "tag", "", (False, "current")),
             ("v1.106.4", "v1.104.7", "tag", "", (True, "build-ready")),
-            ("v1.106.4-r1", "v1.104.7", "tag", "", (False, "revision-needs-platform-qualification")),
-            ("v1.106.4-r1", "v1.106.4", "tag", "", (False, "revision-needs-platform-qualification")),
-            ("v1.106.4-r1", "v1.106.4-r1", "tag", "", (False, "current")),
-            ("v1.106.4", "v1.106.4-r1", "tag", "", (False, "package-ahead")),
-            ("v1.106.6", "v1.106.4-r1", "tag", "", (True, "build-ready")),
+            ("v1.106.4", "v1.106.6", "tag", "", (False, "package-ahead")),
             ("v1.106.4", "v1.104.7", "ghcr", "1.106.4", (True, "build-ready")),
             ("v1.106.4", "v1.104.7", "ghcr", "1.106.2", (False, "ghcr-not-matched")),
             ("v1.106.4", "v1.104.7", "ghcr", "", (False, "ghcr-not-matched")),
@@ -47,19 +42,17 @@ class CoreVersionTests(unittest.TestCase):
         for published in ("", "v1.104.7-r1", "mikrotik-v1.106.4-r1"):
             with self.subTest(published=published):
                 self.assertEqual(version.select_update(
-                    "v1.106.4-r1", "v1.106.4-r1", "tag",
-                    published_package=published, package_tag="v1.106.4-r2"),
+                    "v1.106.6", "v1.106.6", "tag",
+                    published_package=published, package_tag="v1.106.6"),
                     (True, "qualified-package-not-published"))
         self.assertEqual(version.select_update(
-            "v1.106.4-r1", "v1.106.4-r1", "tag",
-            published_package="v1.106.4-r2", package_tag="v1.106.4-r2"),
+            "v1.106.6", "v1.106.6", "tag",
+            published_package="v1.106.6", package_tag="v1.106.6"),
             (False, "current"))
 
-    def test_retry_does_not_qualify_a_new_core_revision(self):
-        self.assertEqual(version.select_update(
-            "v1.106.4-r2", "v1.106.4-r1", "tag",
-            published_package="", package_tag="v1.106.4-r1"),
-            (False, "revision-needs-platform-qualification"))
+    def test_reject_fork_revision(self):
+        with self.assertRaises(ValueError):
+            version.parse_tag("v1.106.6-r1")
 
 
 if __name__ == "__main__":

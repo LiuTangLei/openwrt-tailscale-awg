@@ -1,4 +1,4 @@
-# Router release activation for Tailscale 1.106.4-r4
+# Router release activation for Tailscale 1.106.6
 
 This plan targets the public core tag below. Check the repository's release
 list before staging. Publication requires all 33 SDK targets and both ASUS
@@ -8,23 +8,21 @@ payloads to pass their checks. MikroTik has an independent non-Latest release.
 
 | Item | Value |
 | --- | --- |
-| Qualified core tag | `v1.106.4-r4` |
-| `PKG_VERSION` | `1.106.4` |
-| `PKG_RELEASE` | `3` |
-| OpenWrt/ASUS release tag (Latest) | `v1.106.4-r3` |
-| MikroTik release tag (non-Latest) | `mikrotik-v1.106.4-r4` |
-| MikroTik download tag | `mikrotik-v1.106.4-r4-files` |
+| Qualified core tag | `v1.106.6` |
+| `PKG_VERSION` | `1.106.6` |
+| `PKG_RELEASE` | `1` |
+| OpenWrt/ASUS release tag (Latest) | `v1.106.6` |
+| MikroTik release tag (non-Latest) | `mikrotik-v1.106.6` |
+| MikroTik download tag | `mikrotik-v1.106.6-files` |
 
-The published package `v1.106.4-r2` uses core `v1.106.4-r3`. This revision
-increments `PKG_RELEASE` to 3 so existing package managers see an upgrade.
-The core and MikroTik advance to r4. Leave all previous tags intact.
+The public tag matches the core. IPK and APK metadata use the OpenWrt package revision 1.
 
 ## Preconditions
 
 ```sh
-CORE_TAG=v1.106.4-r4
-ROUTER_TAG=v1.106.4-r3
-MIKROTIK_TAG=mikrotik-v1.106.4-r4
+CORE_TAG=v1.106.6
+ROUTER_TAG=v1.106.6
+MIKROTIK_TAG=mikrotik-v1.106.6
 
 # The qualified core tag must be public, annotated or lightweight, and stable.
 git ls-remote --tags https://github.com/LiuTangLei/tailscale.git \
@@ -53,8 +51,8 @@ Expected changes:
 
 - `package/tailscale/Makefile`: `PKG_COMMIT`, `PKG_HASH`,
   `PKG_WIREGUARD_VERSION`, `PKG_QUIC_VERSION`, `PKG_UTLS_VERSION`.
-- `mikrotik/build.py`: `VERSION="1.106.4-r4"`, `REV=<commit>`.
-- `version`: `UPSTREAM_COMMIT` and `VERSION: v1.106.4-r4`.
+- `mikrotik/build.py`: `VERSION="1.106.6"`, `REV=<commit>`.
+- `version`: `UPSTREAM_COMMIT` and `VERSION: v1.106.6`.
 
 The version check and build prepare step fail closed while any pin is
 `PENDING`; the scheduled check reports `activation-pending` without building.
@@ -71,10 +69,10 @@ transport versions and the embedded commit.
 
 ```sh
 git clone --depth=1 --branch "$CORE_TAG" \
-  https://github.com/LiuTangLei/tailscale.git /tmp/tailscale-core-r4
-test -z "$(git -C /tmp/tailscale-core-r4 status --porcelain)"
+  https://github.com/LiuTangLei/tailscale.git /tmp/tailscale-core-1.106.6
+test -z "$(git -C /tmp/tailscale-core-1.106.6 status --porcelain)"
 
-python3 asus/release.py --source /tmp/tailscale-core-r4 \
+python3 asus/release.py --source /tmp/tailscale-core-1.106.6 \
   --release "$ROUTER_TAG" --output asus/out \
   --go /path/to/go1.27.4 --jobs 4 --refresh-pins
 
@@ -104,7 +102,7 @@ cd ..
 ```
 
 Copy the generated one-line command, including the new
-`refs/tags/mikrotik-v1.106.4-r4-files/install.rsc` URL and SHA-512,
+`refs/tags/mikrotik-v1.106.6-files/install.rsc` URL and SHA-512,
 into `mikrotik/README.md`. Check it against the exact wizard being released.
 
 ```sh
@@ -153,7 +151,7 @@ git add package/tailscale/Makefile version mikrotik/build.py \
   asus/tailscale-asus asus/install.sh asus/README.md mikrotik/README.md \
   mikrotik/MANUAL.md mikrotik/PROVENANCE.md RELEASE.md UPSTREAM.md \
   .github/workflows/build-{asus,mikrotik,tailscale}.yml .github/scripts/test_release_metadata.py
-git commit -m "Release router packages for Tailscale 1.106.4-r4"
+git commit -m "Release router packages for Tailscale 1.106.6"
 ```
 
 Do not commit `asus/out`, `mikrotik/out`, credentials or any router state.
@@ -185,7 +183,7 @@ gh run list --workflow build-mikrotik.yml --limit 1
 ```
 
 The job rebuilds and tests the payload, verifies the documented command, pushes
-only `mikrotik-v1.106.4-r4` and `mikrotik-v1.106.4-r4-files`, creates a draft,
+only `mikrotik-v1.106.6` and `mikrotik-v1.106.6-files`, creates a draft,
 verifies all six asset digests, and publishes with `make_latest=false`.
 For locally qualified assets, follow the `--stage-files` procedure in
 [mikrotik/README.md](mikrotik/README.md#build-and-test) instead. Compare
@@ -196,13 +194,13 @@ draft with `make_latest=false`. Keep the previous tags intact.
 
 ```sh
 gh api repos/LiuTangLei/openwrt-tailscale-awg/releases/latest --jq '.tag_name'
-gh release view v1.106.4-r3 --json isDraft,isPrerelease,assets
-gh release view mikrotik-v1.106.4-r4 --json isDraft,isPrerelease,assets
+gh release view v1.106.6 --json isDraft,isPrerelease,assets
+gh release view mikrotik-v1.106.6 --json isDraft,isPrerelease,assets
 ```
 
-Latest must remain `v1.106.4-r3` after both releases. Expect 63 IPK/APK
+Latest must remain `v1.106.6` after both releases. Expect 63 IPK/APK
 packages and 11 ASUS assets, including both manifests and payloads.
-Check that the feed branch lists `v1.106.4-r3` as its current release.
+Check that the feed branch lists `v1.106.6` as its current release.
 
 ## Recovery after an ASUS reproducibility mismatch
 

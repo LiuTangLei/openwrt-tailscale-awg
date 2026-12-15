@@ -10,7 +10,6 @@ pins must already match exactly, which is what CI verifies.
 import argparse
 import hashlib
 from pathlib import Path
-import re
 import shutil
 
 from build import (CORE, CORE_TAG, QUIC, ROOT, VERSION, build_payload,
@@ -19,7 +18,6 @@ from build import (CORE, CORE_TAG, QUIC, ROOT, VERSION, build_payload,
                    write_manifest)
 
 ARCHES = ("arm64", "armv7")
-RELEASE_RE = re.compile(re.escape(f"v{VERSION}") + r"(-r[1-9][0-9]*)?$")
 
 
 def main():
@@ -27,7 +25,7 @@ def main():
     parser.add_argument("--source", type=Path, required=True,
                         help="clean checkout of the qualified core commit")
     parser.add_argument("--release", required=True,
-                        help="router package release tag, for example v1.106.4-r3")
+                        help="router package release tag, for example v1.106.6")
     parser.add_argument("--output", type=Path, default=ROOT / "out")
     parser.add_argument("--go", default="go")
     parser.add_argument("--jobs", type=int, default=2)
@@ -35,8 +33,8 @@ def main():
                         help="rewrite asus/tailscale-asus and asus/install.sh after review")
     args = parser.parse_args()
     require_core()
-    if RELEASE_RE.fullmatch(args.release) is None:
-        parser.error(f"use v{VERSION} or a package rebuild tag such as v{VERSION}-r1")
+    if args.release != f"v{VERSION}":
+        parser.error(f"use v{VERSION}")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
 
@@ -49,7 +47,7 @@ def main():
 
     binaries, binary_sizes, archives, manifests, content_shas = {}, {}, {}, {}, {}
     for arch in ARCHES:
-        binary, archive = build_payload(args.source, None, args.release, arch,
+        binary, archive = build_payload(args.source, args.release, arch,
                                         args.go, args.jobs, output)
         info = verify_binary(binary, arch, args.go)
         (output / f"build-info-{arch}.txt").write_text(info + "\n")
