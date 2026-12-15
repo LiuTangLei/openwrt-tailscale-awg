@@ -22,8 +22,8 @@ def qualified_field(name):
 
 
 CORE = qualified_field("PKG_COMMIT")
-VERSION = qualified_field("PKG_VERSION")
 CORE_TAG = qualified_field("PKG_SOURCE_VERSION")
+VERSION = CORE_TAG.removeprefix("v")
 WIREGUARD = qualified_field("PKG_WIREGUARD_VERSION")
 QUIC = qualified_field("PKG_QUIC_VERSION")
 UTLS = qualified_field("PKG_UTLS_VERSION")

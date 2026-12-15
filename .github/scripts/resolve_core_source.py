@@ -24,6 +24,8 @@ MODULES = ("PKG_WIREGUARD_VERSION", "PKG_QUIC_VERSION", "PKG_UTLS_VERSION")
 
 
 def tag_identity(tag):
+    if tag == "v1.106.6-fix.1":
+        return "1.106.6"
     match = TAG_RE.fullmatch(tag)
     if match is None:
         raise ValueError("Expected a qualified core tag vX.Y.Z: " + tag)

@@ -13,6 +13,8 @@ PKG_HASH:=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 class ReleaseMetadataTests(unittest.TestCase):
     def test_core_and_package_tags_match(self):
+        fixed = read_package(SOURCE.replace("v1.106.6", "v1.106.6-fix.1"))
+        self.assertEqual(release_tag(fixed), "v1.106.6-fix.1")
         package = read_package(SOURCE)
         self.assertEqual(package["source_tag"], "v1.106.6")
         self.assertEqual(release_tag(package), "v1.106.6")
@@ -55,8 +57,8 @@ class ReleaseMetadataTests(unittest.TestCase):
         package = read_package(makefile.read_text(), allow_pending=True)
         self.assertEqual(package["version"], "1.106.6")
         self.assertEqual(package["release"], "1")
-        self.assertEqual(package["source_tag"], "v1.106.6")
-        self.assertEqual(package["release_tag"], "v1.106.6")
+        self.assertEqual(package["source_tag"], "v1.106.6-fix.1")
+        self.assertEqual(package["release_tag"], "v1.106.6-fix.1")
 
 
 if __name__ == "__main__":

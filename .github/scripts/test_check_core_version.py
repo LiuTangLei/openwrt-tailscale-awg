@@ -20,6 +20,9 @@ class CoreVersionTests(unittest.TestCase):
 
     def test_qualified_source_comparison(self):
         cases = [
+            ("v1.106.6-fix.1", "v1.106.6", "tag", "", (True, "build-ready")),
+            ("v1.106.6", "v1.106.6-fix.1", "tag", "", (False, "package-ahead")),
+            ("v1.106.8", "v1.106.6-fix.1", "tag", "", (True, "build-ready")),
             ("v1.104.7", "v1.104.7", "tag", "", (False, "current")),
             ("v1.106.4", "v1.104.7", "tag", "", (True, "build-ready")),
             ("v1.106.4", "v1.106.6", "tag", "", (False, "package-ahead")),

@@ -40,7 +40,7 @@ def verify(directory, release, makefile):
     installer = (directory / "install-asus.sh").read_text()
     manager = (directory / "tailscale-asus").read_text()
     makefile_fields = {
-        "version": field(makefile_text, "PKG_VERSION", ":="),
+        "version": field(makefile_text, "PKG_SOURCE_VERSION", ":=").removeprefix("v"),
         "core": field(makefile_text, "PKG_COMMIT", ":="),
         "core_tag": field(makefile_text, "PKG_SOURCE_VERSION", ":="),
         "quic": field(makefile_text, "PKG_QUIC_VERSION", ":="),

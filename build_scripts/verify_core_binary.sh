@@ -13,7 +13,7 @@ test -n "$core" && test -n "$version"
 [[ "$core" =~ ^[0-9a-f]{40}$ && "$core" != 0000000000000000000000000000000000000000 ]] || {
     echo "Invalid pinned core commit" >&2; exit 1;
 }
-[[ "$source_version" == "v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+[[ ( "$source_version" == "v$version" || "$version:$source_version" == "1.106.6:v1.106.6-fix.1" ) && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
     echo "Source tag must match the package version" >&2; exit 1;
 }
 scratch=$(mktemp -d)

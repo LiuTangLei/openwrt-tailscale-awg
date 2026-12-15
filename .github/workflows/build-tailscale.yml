@@ -503,7 +503,7 @@ jobs:
           git checkout -b feed FETCH_HEAD
           git rm -rf --ignore-unmatch .
           cp -r ../repo/feed_template/. ./
-          sed -i -E "/Current release:/s@v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?@${RELEASE_TAG}@g" README.md README_en.md
+          sed -i -E "/Current release:/s@v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+|-fix[.]1)?@${RELEASE_TAG}@g" README.md README_en.md
 
           # Create .nojekyll to prevent GitHub Pages from ignoring files with underscores
           touch .nojekyll

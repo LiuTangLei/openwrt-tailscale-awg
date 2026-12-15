@@ -26,7 +26,7 @@ def read_package(text, allow_pending=False):
         raise ValueError("PKG_VERSION must be the base core version")
     if re.fullmatch(r"[1-9]\d*", release) is None:
         raise ValueError("Invalid package revision")
-    if source != "v" + version:
+    if source != "v" + version and (version, source) != ("1.106.6", "v1.106.6-fix.1"):
         raise ValueError("Core source must match the package base version")
     pending = commit == PENDING
     if pending:

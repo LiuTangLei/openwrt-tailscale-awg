@@ -9,6 +9,8 @@ TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 
 
 def parse_tag(tag):
+    if tag == "v1.106.6-fix.1":
+        return 1, 106, 6, 1
     match = TAG.fullmatch(tag)
     if match is None:
         raise ValueError("Expected a stable core tag vX.Y.Z: " + tag)
@@ -29,7 +31,7 @@ def select_update(fork, packaged_source, method, ghcr="", *, published_package=N
         return False, "current"
     if method == "ghcr":
         remote = ghcr if ghcr.startswith("v") else "v" + ghcr
-        if TAG.fullmatch(remote) is None or parse_tag(remote) != upstream:
+        if (remote != "v1.106.6-fix.1" and TAG.fullmatch(remote) is None) or parse_tag(remote) != upstream:
             return False, "ghcr-not-matched"
     return True, "build-ready"
 

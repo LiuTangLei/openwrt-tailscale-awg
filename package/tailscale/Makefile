@@ -15,15 +15,15 @@ PKG_NAME:=tailscale
 # public tag with .github/scripts/resolve_core_source.py before building.
 PKG_VERSION:=1.106.6
 PKG_RELEASE:=1
-PKG_SOURCE_VERSION:=v1.106.6
-PKG_COMMIT:=84ee30214ea260cafc16468b1e8f566a58a50914
+PKG_SOURCE_VERSION:=v1.106.6-fix.1
+PKG_COMMIT:=d68aa342ab0a90307e052f29e42eee4e6e1fd100
 PKG_WIREGUARD_VERSION:=v0.0.40
 PKG_QUIC_VERSION:=v0.66.0
 PKG_UTLS_VERSION:=v1.8.2-quic.2
 
 PKG_SOURCE:=$(PKG_NAME)-$(patsubst v%,%,$(PKG_SOURCE_VERSION)).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/LiuTangLei/tailscale/tar.gz/$(PKG_SOURCE_VERSION)?
-PKG_HASH:=233a38b686a612a9508d0c758ffafb756ba0a476cfa4ee0fd17487e99902f196
+PKG_HASH:=fbdf410596023b47b5619b79b9a015458eef2bbe9b05fc0c5d9b61caada1bd15
 
 PKG_MAINTAINER:=LiuTangLei <liu.tang.lei@gmail.com>
 PKG_LICENSE:=BSD-3-Clause
@@ -35,8 +35,8 @@ PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
 GO_PKG:=tailscale.com/cmd/tailscaled
-GO_PKG_LDFLAGS:=-s -w -X 'tailscale.com/version.longStamp=$(PKG_VERSION) (OpenWrt-UPX)'
-GO_PKG_LDFLAGS_X:=tailscale.com/version.shortStamp=$(PKG_VERSION) tailscale.com/version.gitCommitStamp=$(PKG_COMMIT)
+GO_PKG_LDFLAGS:=-s -w -X 'tailscale.com/version.longStamp=$(patsubst v%,%,$(PKG_SOURCE_VERSION)) (OpenWrt-UPX)'
+GO_PKG_LDFLAGS_X:=tailscale.com/version.shortStamp=$(patsubst v%,%,$(PKG_SOURCE_VERSION)) tailscale.com/version.gitCommitStamp=$(PKG_COMMIT)
 # Keep Peer Relay and Taildrop available; updates are managed by OpenWrt.
 GO_PKG_TAGS:=ts_include_cli,ts_omit_aws,ts_omit_bird,ts_omit_completion,ts_omit_kube,ts_omit_systray,ts_omit_tap,ts_omit_tpm,ts_omit_capture,ts_omit_syspolicy,ts_omit_debugeventbus,ts_omit_webclient,ts_omit_clientupdate,ts_omit_flashappliance
 
