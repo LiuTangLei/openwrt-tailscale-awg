@@ -1,5 +1,5 @@
-Verified source: v1.106.4-r4 (fa57a5b44d5da9f92d05ec112da53b6282712a62)
-/tmp/tmp.rnuuaq1aHh/unpacked: go1.27.4
+Verified source: v1.106.6-fix.1 (d68aa342ab0a90307e052f29e42eee4e6e1fd100)
+/tmp/tmp.RfA9zGsxAu/unpacked: go1.27.4
 	path	tailscale.com/cmd/tailscaled
 	mod	tailscale.com	(devel)	
 	dep	filippo.io/edwards25519	v1.2.0	h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=
@@ -21,7 +21,7 @@ Verified source: v1.106.4-r4 (fa57a5b44d5da9f92d05ec112da53b6282712a62)
 	dep	github.com/aws/smithy-go	v1.28.5	h1:OqbqKtzY9NUnr2yAe9+hiTdFb20tNaK/lI0PMOGXX9k=
 	dep	github.com/coreos/go-iptables	v0.8.0	h1:MPc2P89IhuVpLI7ETL/2tx3XZ61VeICZjYqDEgNsPRc=
 	dep	github.com/creachadair/msync	v0.10.1	h1:14jT5Ujob64Zp2D3ZcUidayDMoXikhmYN8xBxEuPKPk=
-	dep	github.com/creack/pty	v1.1.24	h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
+	dep	github.com/creack/pty	v1.1.25-0.20260601142114-9246436fffe8	h1:CY3gjC7naqYGLMiywvj3suPfa1i0p/QEr7o8ujxL/2M=
 	dep	github.com/digitalocean/go-smbios	v0.0.0-20180907143718-390a4f403a8e	h1:vUmf0yezR0y7jJ5pceLHthLaYf4bA5T14B6q39S4q2Q=
 	dep	github.com/djherbis/times	v1.6.0	h1:w2ctJ92J8fBvWPxugmXIv7Nz7Q3iDMKNx9v5ocVH20c=
 	dep	github.com/flynn/noise	v1.1.0	h1:KjPQoQCEFdZDiP03phOvGi11+SVVhBG2wOWAorLsstg=
@@ -54,10 +54,10 @@ Verified source: v1.106.4-r4 (fa57a5b44d5da9f92d05ec112da53b6282712a62)
 	dep	github.com/pkg/sftp	v1.13.11	h1:0N92SLTB8JqASJB14ZLHHzFnBV8mG9zw4K7jghEFWuE=
 	dep	github.com/quic-go/qpack	v0.6.0	h1:g7W+BMYynC1LbYLSqRt8PBg5Tgwxn214ZZR34VIOjz8=
 	dep	github.com/quic-go/quic-go	v0.66.0
-	=>	github.com/LiuTangLei/quic-go	v0.66.0-quic.3	h1:QqPTi1mQpPa+m4KvfJdw2parypNdjQLVI4qS5V1/PH4=
+	=>	github.com/LiuTangLei/quic-go	v0.66.0	h1:8XdsG5rAf8cAo2F7G3sYiVF16WOfLpVJilMp8WZyWLg=
 	
 	dep	github.com/refraction-networking/utls	v1.8.2
-	=>	github.com/LiuTangLei/utls	v1.8.3-quic.2	h1:rTRzRTs2V0OHO3Bky6SwLcie2O4Nrlw4qrThM96Wx4Y=
+	=>	github.com/LiuTangLei/utls	v1.8.2-quic.2	h1:P+4fuX8DcJYZHrp/+Zq1eswABfPbx21WvSS/uZLkwEg=
 	
 	dep	github.com/safchain/ethtool	v0.7.0	h1:rlJzfDetsVvT61uz8x1YIcFn12akMfuPulHtZjtb7Is=
 	dep	github.com/skip2/go-qrcode	v0.0.0-20200617195104-da1b6568686e	h1:MRM5ITcdelLK2j1vwZ3Je0FKVCfqOLp5zO6trqMLYs0=

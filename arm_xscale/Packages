@@ -1,5 +1,5 @@
 Package: tailscale
-Version: 1.106.4-r3
+Version: 1.106.6-r1
 Depends: libc, ca-bundle, kmod-tun
 Provides: tailscaled
 License: BSD-3-Clause
@@ -8,9 +8,9 @@ URL: Fork(https://github.com/LiuTangLei/openwrt-tailscale-awg);Original(https://
 CPE-ID: cpe:/a:tailscale:tailscale
 Architecture: arm_xscale
 Installed-Size: 7946240
-Filename: tailscale-1.106.4-r3.ipk
-Size: 7930680
-SHA256sum: ee65aa2e1f6133a8772f990e12600f09d3d7eb3d6029c9cb4699c71e66edbcd5
+Filename: tailscale-1.106.6-r1.ipk
+Size: 7934397
+SHA256sum: 1b3845338294b72cb6b59ff7573f107b838c7096f880710bfdb28d4be54ae868
 Description:  Tailscale-AWG: Tailscale with Amnezia WireGuard support.
  Built for OpenWrt. It creates a secure network between your servers,
  computers, and cloud instances with enhanced censorship resistance.

@@ -4,7 +4,7 @@
 
 # [适用于 OpenWrt 的 Tailscale-AWG 软件源](https://github.com/LiuTangLei/openwrt-tailscale-awg/tree/feed)
 
-**Current release: [v1.106.4-r3](https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/tag/v1.106.4-r3)**
+**Current release: [v1.106.6-fix.1](https://github.com/LiuTangLei/openwrt-tailscale-awg/releases/tag/v1.106.6-fix.1)**
 ## 软件源设置
 
 请根据你的 OpenWrt 版本选择对应的设置方式。
