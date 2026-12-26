@@ -13,13 +13,13 @@ RUN_DIR=${TS_ASUS_RUN:-/tmp/tailscale-awg}
 REPO=LiuTangLei/openwrt-tailscale-awg
 # asus/release.py resolves these from the qualified core before a release.
 # PENDING fails closed, so a prepared tree can never install an unverified core.
-CORE_EXPECTED=d68aa342ab0a90307e052f29e42eee4e6e1fd100
-CORE_TAG_EXPECTED=v1.106.6-fix.1
+CORE_EXPECTED=a0f12908fb622fd0827be4ab3aa50816463291b8
+CORE_TAG_EXPECTED=v1.106.7
 QUIC_EXPECTED=v0.66.0
 # build.py pins the full manifest with the self digest blanked out. The
 # downloaded self digest and the payload are verified separately.
-MANIFEST_ARM64_CONTENT_SHA256=13030edb7a415ca2919e8a3d284e92eff76c904ffbf7c41453ca0fd2f7b2a9cb
-MANIFEST_ARMV7_CONTENT_SHA256=7b94c44e02ebe4ab4a093c913a4f65420083b55254737a210271866b97bf4619
+MANIFEST_ARM64_CONTENT_SHA256=60f4719035317b5553845736e376adb39acad604b383ffca218c1531aff8b0b3
+MANIFEST_ARMV7_CONTENT_SHA256=6cb620b7be7737bf627b555454b3f246201ed242b845686b0993f9a1afb32679
 DEFAULT_MIRRORS='https://gh-proxy.org https://ghfast.top direct'
 CUSTOM_MIRROR=''
 SELF=$(readlink -f "$0")

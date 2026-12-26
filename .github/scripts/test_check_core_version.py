@@ -20,12 +20,9 @@ class CoreVersionTests(unittest.TestCase):
 
     def test_qualified_source_comparison(self):
         cases = [
-            ("v1.106.6-fix.1", "v1.106.6", "tag", "", (True, "build-ready")),
-            ("v1.106.6", "v1.106.6-fix.1", "tag", "", (False, "package-ahead")),
-            ("v1.106.8", "v1.106.6-fix.1", "tag", "", (True, "build-ready")),
             ("v1.104.7", "v1.104.7", "tag", "", (False, "current")),
             ("v1.106.4", "v1.104.7", "tag", "", (True, "build-ready")),
-            ("v1.106.4", "v1.106.6", "tag", "", (False, "package-ahead")),
+            ("v1.106.4", "v1.106.7", "tag", "", (False, "package-ahead")),
             ("v1.106.4", "v1.104.7", "ghcr", "1.106.4", (True, "build-ready")),
             ("v1.106.4", "v1.104.7", "ghcr", "1.106.2", (False, "ghcr-not-matched")),
             ("v1.106.4", "v1.104.7", "ghcr", "", (False, "ghcr-not-matched")),
@@ -45,17 +42,17 @@ class CoreVersionTests(unittest.TestCase):
         for published in ("", "v1.104.7-r1", "mikrotik-v1.106.4-r1"):
             with self.subTest(published=published):
                 self.assertEqual(version.select_update(
-                    "v1.106.6", "v1.106.6", "tag",
-                    published_package=published, package_tag="v1.106.6"),
+                    "v1.106.7", "v1.106.7", "tag",
+                    published_package=published, package_tag="v1.106.7"),
                     (True, "qualified-package-not-published"))
         self.assertEqual(version.select_update(
-            "v1.106.6", "v1.106.6", "tag",
-            published_package="v1.106.6", package_tag="v1.106.6"),
+            "v1.106.7", "v1.106.7", "tag",
+            published_package="v1.106.7", package_tag="v1.106.7"),
             (False, "current"))
 
     def test_reject_fork_revision(self):
         with self.assertRaises(ValueError):
-            version.parse_tag("v1.106.6-r1")
+            version.parse_tag("v1.106.7-r1")
 
 
 if __name__ == "__main__":

@@ -7,14 +7,14 @@ import unittest
 import verify_asus_release as verify
 
 
-MAKEFILE = """PKG_VERSION:=1.106.6
+MAKEFILE = """PKG_VERSION:=1.106.7
 PKG_RELEASE:=1
-PKG_SOURCE_VERSION:=v1.106.6-fix.1
+PKG_SOURCE_VERSION:=v1.106.7
 PKG_COMMIT:=39c34a3cb9f7de0b5447f4347706b986366c2c61
 PKG_QUIC_VERSION:=v0.66.0-quic.1
 PKG_HASH:=abc
 """
-RELEASE = "v1.106.6-fix.1"
+RELEASE = "v1.106.7"
 
 
 def sha(path):
@@ -29,7 +29,7 @@ class AsusReleaseVerificationTests(unittest.TestCase):
         self.manager = self.dir / "tailscale-asus"
         self.manager.write_text(
             "CORE_EXPECTED=PENDING\n"
-            "CORE_TAG_EXPECTED=v1.106.6-fix.1\n"
+            "CORE_TAG_EXPECTED=v1.106.7\n"
             "QUIC_EXPECTED=v0.66.0-quic.1\n"
             "MANIFEST_ARM64_CONTENT_SHA256=PENDING\n"
             "MANIFEST_ARMV7_CONTENT_SHA256=PENDING\n")
@@ -37,10 +37,10 @@ class AsusReleaseVerificationTests(unittest.TestCase):
         for arch in ("arm64", "armv7"):
             archive = self.dir / f"tailscale-asus-{RELEASE}-{arch}.gz"
             archive.write_bytes((arch + "-payload").encode())
-            manifests[arch] = dict(format=1, release=RELEASE, version="1.106.6-fix.1",
+            manifests[arch] = dict(format=1, release=RELEASE, version="1.106.7",
                                    arch=arch,
                                    core="39c34a3cb9f7de0b5447f4347706b986366c2c61",
-                                   core_tag="v1.106.6-fix.1", quic="v0.66.0-quic.1",
+                                   core_tag="v1.106.7", quic="v0.66.0-quic.1",
                                    go="go1.27.4", build_tags="tags",
                                    sha256=sha(archive), binary_sha256="b" * 64,
                                    binary_bytes=10, manager_sha256="")
@@ -79,7 +79,7 @@ class AsusReleaseVerificationTests(unittest.TestCase):
 
     def test_wrong_release_or_digest_is_rejected(self):
         with self.assertRaises(ValueError):
-            verify.verify(self.dir, "v1.106.6", self.makefile)
+            verify.verify(self.dir, "v1.106.5", self.makefile)
         installer = (self.dir / "install-asus.sh").read_text().replace(
             "MANAGER_SHA256=", "MANAGER_SHA256=0")
         (self.dir / "install-asus.sh").write_text(installer)

@@ -8,10 +8,10 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/sbin:/opt/bin
 export PATH
 # asus/release.py rewrites RELEASE and the three digests for the built assets.
 # PENDING fails closed until that verified build is committed.
-RELEASE=v1.106.6-fix.1
-MANAGER_SHA256=87ef3ff717b79aafff1a5d07d266dcf4f941167145db59361a44055780beee90
-MANIFEST_ARM64_SHA256=ca50d4d8a19bc6690eac5509805cd3ff3ec9e5a835b7eefe41a78f4c5a3b175b
-MANIFEST_ARMV7_SHA256=d5fd5d81fd9e68f5013798e9ef2abe1052b5fe1c112859a1a7994b836af8eeca
+RELEASE=v1.106.7
+MANAGER_SHA256=17b59f83a47aa463ce610f894ff0e505bbf3ec0bc9b066f3627cde2ff2780d79
+MANIFEST_ARM64_SHA256=9bb29482d00af833d821497ba64de60b8d77570eb318ad9ac2808fa448203a08
+MANIFEST_ARMV7_SHA256=a5ac2f3e8c28b6cd61f0ab9ca29fe98b5d11b5c72cbd6ebafc3a6967a81b0586
 REPO=LiuTangLei/openwrt-tailscale-awg
 DEFAULT_MIRRORS='https://gh-proxy.org https://ghfast.top direct'
 HOME_DIR=${TS_ASUS_HOME:-/jffs/addons/tailscale-awg}

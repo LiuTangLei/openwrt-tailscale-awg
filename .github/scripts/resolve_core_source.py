@@ -2,7 +2,7 @@
 """Resolve a public qualified core tag into the router package pins.
 
 The core tag is intentionally not assumed to exist. Run this only after the
-qualified tag (for example v1.106.6) is public. It reads the tag's peeled
+qualified tag (for example v1.106.7) is public. It reads the tag's peeled
 commit, downloads the exact codeload archive, hashes it, reads the transport
 versions from that archive's go.mod, and optionally rewrites the package
 Makefile, MikroTik source pin and version record. No release or push is made.
@@ -24,8 +24,6 @@ MODULES = ("PKG_WIREGUARD_VERSION", "PKG_QUIC_VERSION", "PKG_UTLS_VERSION")
 
 
 def tag_identity(tag):
-    if tag == "v1.106.6-fix.1":
-        return "1.106.6"
     match = TAG_RE.fullmatch(tag)
     if match is None:
         raise ValueError("Expected a qualified core tag vX.Y.Z: " + tag)

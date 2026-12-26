@@ -13,17 +13,17 @@ PKG_NAME:=tailscale
 # Package revisions advance independently of the core source tag.
 # Resolve the core commit, tarball hash and transport versions from the
 # public tag with .github/scripts/resolve_core_source.py before building.
-PKG_VERSION:=1.106.6
+PKG_VERSION:=1.106.7
 PKG_RELEASE:=1
-PKG_SOURCE_VERSION:=v1.106.6-fix.1
-PKG_COMMIT:=d68aa342ab0a90307e052f29e42eee4e6e1fd100
+PKG_SOURCE_VERSION:=v1.106.7
+PKG_COMMIT:=a0f12908fb622fd0827be4ab3aa50816463291b8
 PKG_WIREGUARD_VERSION:=v0.0.40
 PKG_QUIC_VERSION:=v0.66.0
 PKG_UTLS_VERSION:=v1.8.2-quic.2
 
 PKG_SOURCE:=$(PKG_NAME)-$(patsubst v%,%,$(PKG_SOURCE_VERSION)).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/LiuTangLei/tailscale/tar.gz/$(PKG_SOURCE_VERSION)?
-PKG_HASH:=fbdf410596023b47b5619b79b9a015458eef2bbe9b05fc0c5d9b61caada1bd15
+PKG_HASH:=7951478cd16e3f6b97e54e44fa496346c26b96eda3d49fe43a67980c7ef4ef40
 
 PKG_MAINTAINER:=LiuTangLei <liu.tang.lei@gmail.com>
 PKG_LICENSE:=BSD-3-Clause
