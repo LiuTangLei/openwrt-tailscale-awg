@@ -1,5 +1,5 @@
-Verified source: v1.106.6-fix.1 (d68aa342ab0a90307e052f29e42eee4e6e1fd100)
-/tmp/tmp.hacrIrtfc3/unpacked: go1.27.4
+Verified source: v1.106.7 (a0f12908fb622fd0827be4ab3aa50816463291b8)
+/tmp/tmp.WisAklPXmJ/unpacked: go1.27.4
 	path	tailscale.com/cmd/tailscaled
 	mod	tailscale.com	(devel)	
 	dep	filippo.io/edwards25519	v1.2.0	h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=

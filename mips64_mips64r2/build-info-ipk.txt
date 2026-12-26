@@ -1,4 +1,4 @@
-Verified source: v1.106.6-fix.1 (d68aa342ab0a90307e052f29e42eee4e6e1fd100)
+Verified source: v1.106.7 (a0f12908fb622fd0827be4ab3aa50816463291b8)
 warning: both GOPATH and GOROOT are the same directory (/builder/go); see https://go.dev/wiki/InstallTroubleshooting
 /builder/bin/packages/mips64_mips64r2/base/tailscaled: go1.27.4
 	path	tailscale.com/cmd/tailscaled
